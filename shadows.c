@@ -59,6 +59,7 @@ static const char* kLitFS =
 "uniform vec3 ambientGround;\n"
 "uniform vec3 camPos;\n"
 "uniform sampler2D shadowMap;\n"
+"uniform float shadowOn;\n"    // 0 = keep sun/ambient lighting, skip shadow taps
 "uniform vec2 texelSize;\n"
 "uniform float bias;\n"         // constant depth bias in packed-depth units
 "uniform int softShadows;\n"    // 0 = 9-tap PCF, 1 = PCSS
@@ -89,18 +90,18 @@ static const char* kLitFS =
 "float unpackFloat(vec4 c) {\n"
 "  return dot(c, vec4(1.0, 1.0/255.0, 1.0/65025.0, 1.0/16581375.0));\n"
 "}\n"
-"float shadowTap(vec2 uv, float sCur) {\n"
+"float shadowTap(vec2 uv, float sCur, float b) {\n"
 "  float sMap = unpackFloat(texture(shadowMap, uv));\n"
-"  return step(sMap - bias, sCur);\n"
+"  return step(sMap - b, sCur);\n"
 "}\n"
-"float pcf9(vec2 uv, float sCur) {\n"
+"float pcf9(vec2 uv, float sCur, float b) {\n"
 "  float sum = 0.0;\n"
 "  for (int y = -1; y <= 1; y++)\n"
 "    for (int x = -1; x <= 1; x++)\n"
-"      sum += shadowTap(uv + vec2(float(x), float(y))*texelSize, sCur);\n"
+"      sum += shadowTap(uv + vec2(float(x), float(y))*texelSize, sCur, b);\n"
 "  return sum/9.0;\n"
 "}\n"
-"float pcf25(vec2 uv, float sCur, float pen) {\n"
+"float pcf25(vec2 uv, float sCur, float pen, float b) {\n"
 "  // per-pixel rotated 5x5 lattice: breaks banding, smooth penumbra\n"
 "  float ang = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233)))*43758.5453)*6.2831853;\n"
 "  vec2 cr = vec2(cos(ang), sin(ang));\n"
@@ -109,17 +110,17 @@ static const char* kLitFS =
 "  for (int y = -2; y <= 2; y++)\n"
 "    for (int x = -2; x <= 2; x++) {\n"
 "      vec2 o = rot*vec2(float(x), float(y))*texelSize*pen;\n"
-"      sum += shadowTap(uv + o, sCur);\n"
+"      sum += shadowTap(uv + o, sCur, b);\n"
 "    }\n"
 "  return sum*0.04;\n"
 "}\n"
-"float pcss(vec2 uv, float sCur) {\n"
+"float pcss(vec2 uv, float sCur, float b) {\n"
 "  // cheap accept: if center + 4 cross taps are all lit, skip the search\n"
-"  float c = shadowTap(uv, sCur);\n"
-"  float q = shadowTap(uv + vec2(2.5, 0.0)*texelSize, sCur)\n"
-"          + shadowTap(uv - vec2(2.5, 0.0)*texelSize, sCur)\n"
-"          + shadowTap(uv + vec2(0.0, 2.5)*texelSize, sCur)\n"
-"          + shadowTap(uv - vec2(0.0, 2.5)*texelSize, sCur);\n"
+"  float c = shadowTap(uv, sCur, b);\n"
+"  float q = shadowTap(uv + vec2(2.5, 0.0)*texelSize, sCur, b)\n"
+"          + shadowTap(uv - vec2(2.5, 0.0)*texelSize, sCur, b)\n"
+"          + shadowTap(uv + vec2(0.0, 2.5)*texelSize, sCur, b)\n"
+"          + shadowTap(uv - vec2(0.0, 2.5)*texelSize, sCur, b);\n"
 "  if (c + q >= 4.999) return 1.0;\n"
 "  // blocker search: blockers sit closer to the light, which under our\n"
 "  // packing means a LARGER stored s.\n"
@@ -127,11 +128,11 @@ static const char* kLitFS =
 "  for (int y = -1; y <= 1; y++)\n"
 "    for (int x = -1; x <= 1; x++) {\n"
 "      float sMap = unpackFloat(texture(shadowMap, uv + vec2(float(x), float(y))*texelSize*blkStride));\n"
-"      if (sMap > sCur + bias) { blk += sMap - sCur; cnt += 1.0; }\n"
+"      if (sMap > sCur + b) { blk += sMap - sCur; cnt += 1.0; }\n"
 "    }\n"
 "  if (cnt < 0.5) return 1.0;\n"
 "  float pen = clamp((blk/cnt)*penK, 1.0, penMax);\n"   // contact-hardening
-"  return pcf25(uv, sCur, pen);\n"
+"  return pcf25(uv, sCur, pen, b);\n"
 "}\n"
 "float lampTapAt(sampler2D atlas, vec2 auv, float sCur, float b) {\n"
 "  float sMap = unpackFloat(texture(atlas, auv));\n"
@@ -185,13 +186,28 @@ static const char* kLitFS =
 "  vec2 uv = ndc.xy*0.5 + 0.5;\n"
 "  float sCur = 1.0 - (ndc.z*0.5 + 0.5);\n"
 "  float sh = 1.0;\n"
-"  if (vLightClip.w > 0.0 && ndc.z <= 1.0 &&\n"
+"  if (shadowOn > 0.5 && vLightClip.w > 0.0 && ndc.z <= 1.0 &&\n"
 "      uv.x >= 0.0 && uv.x <= 1.0 && uv.y >= 0.0 && uv.y <= 1.0) {\n"
-"    sh = (softShadows == 1) ? pcss(uv, sCur) : pcf9(uv, sCur);\n"
+"    // Slope-scaled bias: sun-facing surfaces keep crisp contact shadows;\n"
+"    // grazing surfaces get more bias so they do not self-shadow.\n"
+"    float ndlSun = max(dot(N, sunDir), 0.0);\n"
+"    float b = bias*(1.0 + 3.0*(1.0 - ndlSun));\n"
+"    sh = (softShadows == 1) ? pcss(uv, sCur, b) : pcf9(uv, sCur, b);\n"
+"    // Fade the last few percent of the map so the shadow volume does not\n"
+"    // end on a hard line in the distance.\n"
+"    float fade = smoothstep(0.0, 0.06, uv.x)*(1.0 - smoothstep(0.94, 1.0, uv.x))\n"
+"               * smoothstep(0.0, 0.06, uv.y)*(1.0 - smoothstep(0.94, 1.0, uv.y));\n"
+"    sh = mix(1.0, sh, fade);\n"
 "  }\n"
 "  vec3 amb = mix(ambientGround, ambientSky, N.y*0.5 + 0.5);\n"
+"  // Cheap contact AO: vertical surfaces darken near the ground, which\n"
+"  // anchors walls, crates and bodies without an SSAO pass.\n"
+"  float wallness = 1.0 - abs(N.y);\n"
+"  float baseAO = 1.0 - smoothstep(0.0, 1.6, vWorldPos.y);\n"
+"  amb *= 1.0 - 0.16*wallness*baseAO;\n"
 "  float ndl = max(dot(N, sunDir), 0.0);\n"
 "  vec3 col = vColor.rgb*(amb + sunColor*ndl*sh);\n"
+"  vec3 V = normalize(camPos - vWorldPos);\n"
 "  for (int i = 0; i < 8; i++) {\n"
 "    if (i >= lightCount) break;\n"
 "    vec3 dv = lightPos[i] - vWorldPos;\n"
@@ -206,22 +222,38 @@ static const char* kLitFS =
 "      if (li >= 0) lsh = lampShadow(-dv, sqrt(d2), li);\n"
 "      int ds = lampDynSlot[i];\n"
 "      if (ds >= 0) lsh = min(lsh, dynShadow(-dv, sqrt(d2), ds));\n"
-"      col += vColor.rgb*lightColor[i]*att*(0.30 + 0.70*max(dot(N, L), 0.0))*lsh;\n"
+"      float ndlL = max(dot(N, L), 0.0);\n"
+"      col += vColor.rgb*lightColor[i]*att*(0.24 + 0.76*ndlL)*lsh;\n"
+"      // Gentle Blinn specular: lamp pools glint on metal and asphalt.\n"
+"      vec3 H = normalize(V + L);\n"
+"      float sp = pow(max(dot(N, H), 0.0), 32.0)*0.085*att*lsh;\n"
+"      col += lightColor[i]*sp;\n"
 "    }\n"
 "  }\n"
 "  {\n"
-"    vec3 V = normalize(camPos - vWorldPos);\n"
 "    vec3 H = normalize(V + sunDir);\n"
 "    float sp = pow(max(dot(N, H), 0.0), 40.0)*specK*sh*step(0.001, ndl);\n"
 "    col += sunColor*sp;\n"
 "  }\n"
-"  float dist = length(camPos - vWorldPos);\n"
+"  vec3 vd = vWorldPos - camPos;\n"
+"  float dist = length(vd);\n"
+"  vec3 vdir = vd/max(dist, 1e-4);\n"
 "  float ff = clamp((dist - fogStart)/fogRange, 0.0, 1.0)*fogMax*fogOn;\n"
-"  col = mix(col, fogColor, ff);\n"
+"  // Ground-hugging haze, strongest in the distance and near y=0.\n"
+"  float hf = exp(-max(vWorldPos.y, 0.0)*0.16)*(1.0 - exp(-dist*0.030))*0.11*fogOn;\n"
+"  ff = clamp(ff + hf, 0.0, 1.0);\n"
+"  // Warm forward scattering when looking toward the sun; the rest of the\n"
+"  // haze stays the cool horizon color so distant cover still reads.\n"
+"  float sunAmt = pow(max(dot(vdir, sunDir), 0.0), 7.0);\n"
+"  vec3 fogCol = mix(fogColor, vec3(1.0, 0.84, 0.64), sunAmt*0.50);\n"
+"  col = mix(col, fogCol, ff);\n"
 "  {\n"
 "    float l = dot(col, vec3(0.299, 0.587, 0.114));\n"
 "    col = mix(vec3(l), col, sat);\n"
 "    col = (col - 0.5)*contrast + 0.5;\n"
+"    // 8-bit dither breaks banding in the long fog and sky gradients.\n"
+"    float dith = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233)))*43758.5453) - 0.5;\n"
+"    col += dith*(1.0/255.0);\n"
 "    col = clamp(col, 0.0, 1.0);\n"
 "  }\n"
 "  fragColor = vec4(col, vColor.a);\n"
@@ -315,7 +347,12 @@ void Shadow_Init(ShadowMap* s) {
     s->quality = SHADOW_QUAL_ULTRA;
     s->halfSize = 46.0f;
     s->focusDist = 16.0f;
-    s->sunDir = Vector3Normalize((Vector3){ 90.0f, 70.0f, -90.0f });
+    s->worldLimit = 50.0f;
+    // Three-quarter key light from the south-west. The classic spawn faces
+    // north, so the old north-east sun backlit every wall in view and cast
+    // its shadows away from the camera. This angle lights the road-facing
+    // walls and throws readable shadows across the street.
+    s->sunDir = Vector3Normalize((Vector3){ -90.0f, 70.0f, 90.0f });
 
     s->depthProg = rlLoadShaderProgram(kDepthVS, kDepthFS);
     s->litProg = rlLoadShaderProgram(kLitVS, kLitFS);
@@ -337,6 +374,7 @@ void Shadow_Init(ShadowMap* s) {
     s->locAmbGnd = rlGetLocationUniform(s->litProg, "ambientGround");
     s->locCamPos = rlGetLocationUniform(s->litProg, "camPos");
     s->locShadowMap = rlGetLocationUniform(s->litProg, "shadowMap");
+    s->locShadowOn = rlGetLocationUniform(s->litProg, "shadowOn");
     s->locTexel = rlGetLocationUniform(s->litProg, "texelSize");
     s->locBias = rlGetLocationUniform(s->litProg, "bias");
     s->locNormOff = rlGetLocationUniform(s->litProg, "normOffset");
@@ -378,14 +416,14 @@ void Shadow_Init(ShadowMap* s) {
     rlDrawRenderBatchActive();
     rlEnableShader(s->litProg);
     Vector3 sun = s->sunDir;
-    Vector3 sunCol = { 0.98f, 0.93f, 0.84f };
-    Vector3 ambSky = { 0.52f, 0.58f, 0.70f };
-    Vector3 ambGnd = { 0.40f, 0.375f, 0.345f };
+    Vector3 sunCol = { 1.04f, 0.95f, 0.80f };
+    Vector3 ambSky = { 0.46f, 0.54f, 0.68f };
+    Vector3 ambGnd = { 0.34f, 0.31f, 0.28f };
     Vector3 fogCol = s->fogColor;
-    float bias = 0.0005f;
-    float normOff = 0.06f;
+    float bias = 0.00025f;
+    float normOff = 0.04f;
     float fogStart = s->fogStart, fogRange = s->fogRange, fogMax = s->fogMax;
-    float specK = 0.10f, sat = 1.05f, con = 1.03f;
+    float specK = 0.13f, sat = 1.07f, con = 1.04f;
     if (s->locSunDir >= 0) rlSetUniform(s->locSunDir, &sun, RL_SHADER_UNIFORM_VEC3, 1);
     if (s->locSunColor >= 0) rlSetUniform(s->locSunColor, &sunCol, RL_SHADER_UNIFORM_VEC3, 1);
     if (s->locAmbSky >= 0) rlSetUniform(s->locAmbSky, &ambSky, RL_SHADER_UNIFORM_VEC3, 1);
@@ -568,6 +606,17 @@ void Shadow_SetFog(ShadowMap* s, float start, float range, float max) {
     s->fogMax = max;
 }
 
+void Shadow_SetWorldLimit(ShadowMap* s, float limit) {
+    if (!s) return;
+    if (limit < 20.0f) limit = 20.0f;
+    s->worldLimit = limit;
+    // The 256 m city needs a wider box so shadows still cover the street the
+    // player is standing in. Classic stays at the tighter, higher-detail box.
+    s->halfSize = (limit > 80.0f) ? 58.0f : 46.0f;
+    TraceLog(LOG_INFO, "Shadow volume: world %.0f m, half-extent %.0f m",
+             limit, s->halfSize);
+}
+
 void Shadow_Unload(ShadowMap* s) {
     if (s->depthProg) { rlUnloadShaderProgram(s->depthProg); s->depthProg = 0; }
     if (s->litProg) { rlUnloadShaderProgram(s->litProg); s->litProg = 0; }
@@ -616,10 +665,14 @@ void Shadow_UpdateLight(ShadowMap* s, Vector3 camPos, Vector3 camForward) {
     Vector3 f = { camForward.x, 0.0f, camForward.z };
     if (Vector3Length(f) < 0.001f) f = (Vector3){ 0, 0, -1 };
     f = Vector3Normalize(f);
+    // Follow the player anywhere on the map. The old +-38 clamp was sized for
+    // the 100 m arena and left players on the 256 m city with no shadows at
+    // all once they walked past the middle.
+    float lim = (s->worldLimit > 1.0f) ? s->worldLimit : 50.0f;
     Vector3 focus = {
-        ClampF(camPos.x + f.x*s->focusDist, -38.0f, 38.0f),
+        ClampF(camPos.x + f.x*s->focusDist, -lim, lim),
         1.0f,
-        ClampF(camPos.z + f.z*s->focusDist, -38.0f, 38.0f)
+        ClampF(camPos.z + f.z*s->focusDist, -lim, lim)
     };
     BuildLightMatrices(s, focus);
 }
@@ -654,11 +707,13 @@ void Shadow_EndCasterPass(ShadowMap* s) {
 }
 
 void Shadow_ApplyLit(ShadowMap* s, Vector3 camPos, const PointLight* lights, int lightCount) {
-    if (!s->available || !s->enabled) return;
+    if (!s->available) return;
     rlSetShader(s->litProg, s->litLocs); // flushes pending default draws
     rlEnableShader(s->litProg);
     if (s->locLightVP >= 0) rlSetUniformMatrix(s->locLightVP, s->lightVP);
-    if (s->locShadowMap >= 0) {
+    float shadowOn = s->enabled ? 1.0f : 0.0f;
+    if (s->locShadowOn >= 0) rlSetUniform(s->locShadowOn, &shadowOn, RL_SHADER_UNIFORM_FLOAT, 1);
+    if (s->locShadowMap >= 0 && s->rt.id) {
         // rlSetUniformSampler registers the texture in rlgl's batch state
         // (activeTextureId[]) so every flush rebinds it to the sampler unit
         // rlgl picked before drawing. A raw rlActiveTextureSlot +
@@ -696,10 +751,10 @@ void Shadow_ApplyLit(ShadowMap* s, Vector3 camPos, const PointLight* lights, int
     if (s->locLampMap >= 0) {
         int map[SHADOW_MAX_LIGHTS];
         for (int i = 0; i < SHADOW_MAX_LIGHTS; i++)
-            map[i] = (s->lampShadows && i < n) ? lights[i].lampIndex : -1;
+            map[i] = (s->enabled && s->lampShadows && i < n) ? lights[i].lampIndex : -1;
         rlSetUniform(s->locLampMap, map, RL_SHADER_UNIFORM_INT, SHADOW_MAX_LIGHTS);
     }
-    if (s->lampShadows && s->locLampAtlas >= 0) {
+    if (s->enabled && s->lampShadows && s->locLampAtlas >= 0) {
         rlSetUniformSampler(s->locLampAtlas, s->lampRT.texture.id);
         float tiles[2] = { 3.0f, (float)(s->lampCount*2) };
         if (s->locLampTiles >= 0) rlSetUniform(s->locLampTiles, tiles, RL_SHADER_UNIFORM_VEC2, 1);
@@ -710,10 +765,10 @@ void Shadow_ApplyLit(ShadowMap* s, Vector3 camPos, const PointLight* lights, int
     if (s->locLampDynSlot >= 0) {
         int slots[SHADOW_MAX_LIGHTS];
         for (int i = 0; i < SHADOW_MAX_LIGHTS; i++)
-            slots[i] = (s->lampDynReady && i < n) ? lights[i].dynSlot : -1;
+            slots[i] = (s->enabled && s->lampDynReady && i < n) ? lights[i].dynSlot : -1;
         rlSetUniform(s->locLampDynSlot, slots, RL_SHADER_UNIFORM_INT, SHADOW_MAX_LIGHTS);
     }
-    if (s->lampDynReady && s->lampDynRT.id && s->locLampDynTex >= 0) {
+    if (s->enabled && s->lampDynReady && s->lampDynRT.id && s->locLampDynTex >= 0) {
         rlSetUniformSampler(s->locLampDynTex, s->lampDynRT.texture.id);
         float dtiles[2] = { 3.0f, (float)(SHADOW_DYN_LAMPS*2) };
         if (s->locLampDynTiles >= 0) rlSetUniform(s->locLampDynTiles, dtiles, RL_SHADER_UNIFORM_VEC2, 1);
@@ -721,7 +776,7 @@ void Shadow_ApplyLit(ShadowMap* s, Vector3 camPos, const PointLight* lights, int
 }
 
 void Shadow_Release(ShadowMap* s) {
-    if (!s->available || !s->enabled) return;
+    if (!s->available) return;
     // flush lit draws under the default shader; the sampler registration
     // expires with the next flush, and all later texture binds (viewmodel
     // RT, font glyphs) use unit 0 as usual.

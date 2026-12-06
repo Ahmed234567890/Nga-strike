@@ -955,7 +955,10 @@ void Game_Update(Game* g, float dt) {
         g->set.fullscreen = IsWindowFullscreen();
         Settings_Save(&g->set, "nga.cfg");
     }
-    if (IsKeyPressed(KEY_F6) && g->shadow.available) g->shadow.enabled = !g->shadow.enabled;
+    if (IsKeyPressed(KEY_F6) && g->shadow.available) {
+        g->shadow.enabled = !g->shadow.enabled;
+        TraceLog(LOG_INFO, "shadows %s", g->shadow.enabled ? "on" : "off");
+    }
     // ESC opens the settings menu. Single-player freezes the world behind it;
     // multiplayer keeps the net pump, host AI and snapshots running, so only
     // local gameplay input is suppressed while the overlay is up.
@@ -1435,6 +1438,7 @@ static void Game_BakeLampShadows(Game* g) {
     for (int i = 0; i < g->world.accentLampCount && n < SHADOW_MAX_BAKED_LAMPS; i++)
         g->lampPos[n++] = g->world.accentLamps[i];
     g->lampCount = n;
+    Shadow_SetWorldLimit(&g->shadow, g->world.limit);
     Shadow_BakeLamps(&g->shadow, g->lampPos, n, CastLampCasters, g);
     // Match the atmosphere to the arena size. The classic 42/65 fog would
     // erase a 256x256 map; the big arena gets a much longer falloff.
@@ -1580,9 +1584,13 @@ void Game_Draw(Game* g) {
     ClearBackground((Color){ 195, 215, 232, 255 });
 
     // PASS 1: sun shadow map (casters only: no sky/grid/FX/decals/tracers).
-    bool sh = g->shadow.available && g->shadow.enabled;
+    // Lighting and shadowing are separate: F6 turns shadow sampling off but
+    // keeps the sun/ambient/point-light shader, so the world never falls back
+    // to flat unlit vertex colours.
+    bool shadowOn = g->shadow.available && g->shadow.enabled;
+    bool lit = g->shadow.available;
     Vector3 camFwd = Vector3Normalize(Vector3Subtract(g->camera.target, g->camera.position));
-    if (sh) {
+    if (shadowOn) {
         Shadow_UpdateLight(&g->shadow, g->camera.position, camFwd);
         Shadow_BeginCasterPass(&g->shadow);
         // CLASSIC has hand-placed trees/props whose shadows are part of its
@@ -1611,9 +1619,9 @@ void Game_Draw(Game* g) {
 
     rlSetClipPlanes(0.08, 400.0);
     BeginMode3D(g->camera);
-    World_DrawSky(g->gameTime, g->camera.position, g->world.limit);
+    World_DrawSky(g->gameTime, g->camera.position, g->world.limit, g->shadow.sunDir);
     World_DrawGrid(&g->world);
-    if (sh) {
+    if (lit) {
         PointLight lights[8];
         int nl = 0;
         GatherLights(g, lights, &nl);
@@ -1621,14 +1629,14 @@ void Game_Draw(Game* g) {
         Shadow_ApplyLit(&g->shadow, g->camera.position, lights, nl);
     }
     World_DrawLit(&g->world, g->gameTime, g->camera.position);
-    DrawBarrels(g->barrels, MAX_BARRELS, g->gameTime, !sh);
+    DrawBarrels(g->barrels, MAX_BARRELS, g->gameTime, !shadowOn);
     Pickup_Draw(g->pickups, MAX_PICKUPS, g->camera.position);
     Enemy_DrawAll(g->enemies, MAX_ENEMIES, g->player.position,
-                  g->camera.position, camFwd, g->gameTime, !sh,
+                  g->camera.position, camFwd, g->gameTime, !shadowOn,
                   g->ragdolls == NULL);
     Ragdoll_Draw(g->ragdolls, true, g->gameTime);
     Net_DrawBodies(&g->net, g->gameTime, true); // remote players (lit pass)
-    if (sh) Shadow_Release(&g->shadow);
+    if (lit) Shadow_Release(&g->shadow);
     Game_DrawProjectiles(g);
     FX_Draw(g->particles, MAX_PARTICLES, g->tracers, MAX_TRACERS, g->decals, MAX_DECALS);
     if (g->lastHitTimer > 0) {

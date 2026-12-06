@@ -110,7 +110,7 @@ void World_DrawBoxes(const WorldMap* map);
 void World_DrawCasters(const WorldMap* map);
 // Unlit lines: drawn with the default shader.
 void World_DrawGrid(const WorldMap* map);
-void World_DrawSky(float time, Vector3 camPos, float limit);
+void World_DrawSky(float time, Vector3 camPos, float limit, Vector3 sunDir);
 
 // Collision helpers
 bool World_MoveCollides(Vector3 pos, Vector3 half, const Box* boxes, int count);

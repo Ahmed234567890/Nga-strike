@@ -204,6 +204,24 @@
 - [x] Verified both builds launch; `nga_strike_mj` logs the live model with 92
       Classic boxes and runs without physics errors
 
+## Lighting & Shadow Pass ✅ DONE
+- [x] Shadow volume follows the player across the whole playable map
+      (`Shadow_SetWorldLimit`): 46 m half-extent on Classic/100, 58 m on 256;
+      fixed missing sun shadows after walking past ±38 m
+- [x] Slope-scaled sun bias, shadow-volume edge fade, contact AO, lamp Blinn
+      specular, ground-hugging height fog, warm forward scattering, dithering
+- [x] Sky dome shades a warm halo toward `sunDir`; sun disc and radial bloom
+      anchored at `camPos + sunDir*300` so the visible sun matches the shadows
+      on every map size (replaces hard concentric additive-sphere rings)
+- [x] Moved the key light to south-west `(-90,70,90)` so the Classic spawn
+      view is front-lit and cast shadows cross the street instead of falling
+      behind the buildings
+- [x] `F6` now disables only shadow sampling; sun/ambient/point lighting stays
+      on. Startup log reports shadow availability, quality and map size
+- [x] Verified `ninja`, `ninja nga_strike_mj`, `ninja check`, `ninja check-mj`;
+      live Classic shadows-on/off screenshots show sidewalk, tree, barrel and
+      building shadows while the lit shading survives shadows-off
+
 ## Phase 16: Presentation Overhaul (planned)
 - [ ] Rework the Classic map layout and random-city landmarks/cover
 - [ ] Rework the HUD and pause/settings menu layout
@@ -215,6 +233,11 @@
 - [ ] Optional bullet penetration/ricochet and impact-normal effects
 
 ## Open Items
+- [ ] **Random-city spawns can still be backlit** — the key light is fixed in
+      world space, so a spawn that faces the sun gets a flat, low-contrast
+      view. Consider per-spawn yaw or a slightly stronger sky fill. Visual
+      verification is manual: XTest relative mouse motion does not reach the
+      game camera in Xephyr.
 - [ ] **G1: Enemies are pinned to the ground** — `enemy.c` forces y ≈ 0.9 every
       frame, so enemies can't stand on platforms/raised geometry (they clip it).
       Needs a design pass plus on-platform visual testing.

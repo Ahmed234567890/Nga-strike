@@ -60,6 +60,7 @@ typedef struct {
     int   mapSize;
     float halfSize;       // ortho half-extent in world units
     float focusDist;      // how far ahead of the camera the volume leans
+    float worldLimit;     // playable half-extent; centers the volume on big maps
     bool  fogEnabled;
     Vector3 fogColor;
     float fogStart, fogRange, fogMax;
@@ -75,6 +76,7 @@ typedef struct {
     int locAmbGnd;
     int locCamPos;
     int locShadowMap;
+    int locShadowOn;
     int locTexel;
     int locBias;      // constant depth bias (float, packed-depth units)
     int locNormOff;   // vertex normal offset in world units (float)
@@ -127,6 +129,11 @@ void Shadow_Unload(ShadowMap* s);
 // Distance fog is normally tuned for the classic 100x100 arena. Large random
 // maps use a much longer falloff so the far cover does not vanish into haze.
 void Shadow_SetFog(ShadowMap* s, float start, float range, float max);
+
+// Tell the shadow volume how big the playable map is. The light camera then
+// follows the player anywhere inside it (instead of being clamped to the
+// classic arena) and widens its ortho box on the 256 m city maps.
+void Shadow_SetWorldLimit(ShadowMap* s, float limit);
 
 // Quality tier (recreates the map if needed). quality 0 disables shadows.
 void Shadow_SetQuality(ShadowMap* s, int quality);

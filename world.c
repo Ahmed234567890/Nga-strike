@@ -1772,25 +1772,96 @@ static void DrawBoxEnhanced(Box b, Vector3 camPos) {
 
 // Smooth vertical gradient dome around the camera (unlit, opaque). Drawn
 // with the default shader BEFORE the lit group: gives the sky a modern
-// top-down gradient instead of a single flat clear color.
-static void DrawSkyDome(Vector3 camPos) {
-    const int SEG = 28;
+// top-down gradient instead of a single flat clear color. The sun's half of
+// the dome gets a warm halo so the visible sun agrees with the shadow light.
+static const float kSkyEle[6] = { -5.0f, 3.0f, 12.0f, 24.0f, 42.0f, 62.0f };
+static const unsigned char kSkyCols[7][3] = {
+    { 195, 215, 232 }, // below horizon
+    { 200, 218, 236 },
+    { 205, 222, 242 },
+    { 188, 210, 240 }, // 24 deg
+    { 150, 182, 236 }, // 42 deg
+    { 108, 148, 228 }, // 62 deg
+    {  72, 112, 208 }, // zenith
+};
+
+static Color SkyColorAt(int ring, float az, float ele, Vector3 sunDir) {
+    Color c = { kSkyCols[ring][0], kSkyCols[ring][1], kSkyCols[ring][2], 255 };
+    Vector3 d = { cosf(ele)*cosf(az), sinf(ele), cosf(ele)*sinf(az) };
+    float sd = Vector3DotProduct(d, sunDir);
+    if (sd < 0.0f) sd = 0.0f;
+    // Tight halo + a faint broad wash. The billboard below supplies the
+    // bright core, so the dome only needs to warm the surrounding sky.
+    float glow = powf(sd, 24.0f)*0.55f + powf(sd, 6.0f)*0.055f;
+    float horizon = expf(-fabsf(ele)*6.0f);
+    float t = glow + horizon*0.06f*sd;
+    if (t > 1.0f) t = 1.0f;
+    c.r = (unsigned char)((float)c.r + (255.0f - (float)c.r)*t);
+    c.g = (unsigned char)((float)c.g + (232.0f - (float)c.g)*t);
+    c.b = (unsigned char)((float)c.b + (200.0f - (float)c.b)*t);
+    return c;
+}
+
+// One soft radial sprite, generated once, used for the sun bloom. Drawing
+// camera-facing quads with this texture avoids the hard concentric rings a
+// stack of additive spheres produces.
+static Texture2D gSunGlow = { 0 };
+
+static Texture2D GetSunGlow(void) {
+    if (gSunGlow.id) return gSunGlow;
+    const int S = 128;
+    Image img = GenImageColor(S, S, BLANK);
+    Color* px = (Color*)img.data;
+    for (int y = 0; y < S; y++) {
+        for (int x = 0; x < S; x++) {
+            float dx = (x + 0.5f)/(float)S*2.0f - 1.0f;
+            float dy = (y + 0.5f)/(float)S*2.0f - 1.0f;
+            float r = sqrtf(dx*dx + dy*dy);
+            float a = 1.0f - r;
+            if (a < 0.0f) a = 0.0f;
+            a = a*a*a;
+            px[y*S + x] = (Color){ 255, 236, 202, (unsigned char)(a*255.0f) };
+        }
+    }
+    gSunGlow = LoadTextureFromImage(img);
+    UnloadImage(img);
+    if (gSunGlow.id) SetTextureFilter(gSunGlow, TEXTURE_FILTER_BILINEAR);
+    return gSunGlow;
+}
+
+static void DrawSunGlow(Vector3 center, Vector3 dir, float size, Color tint) {
+    Texture2D tex = GetSunGlow();
+    if (!tex.id) return;
+    Vector3 f = Vector3Normalize(dir);
+    // Build a camera-facing basis from the sun direction alone. The glow is a
+    // distant sprite, so a billboard perpendicular to the view ray is exact
+    // enough and avoids needing the camera in this function.
+    Vector3 upHint = { 0, 1, 0 };
+    if (fabsf(f.y) > 0.98f) upHint = (Vector3){ 0, 0, 1 };
+    Vector3 right = Vector3Normalize(Vector3CrossProduct(f, upHint));
+    Vector3 up = Vector3CrossProduct(right, f);
+    float h = size*0.5f;
+    Vector3 p0 = Vector3Add(center, Vector3Add(Vector3Scale(right, -h), Vector3Scale(up, -h)));
+    Vector3 p1 = Vector3Add(center, Vector3Add(Vector3Scale(right,  h), Vector3Scale(up, -h)));
+    Vector3 p2 = Vector3Add(center, Vector3Add(Vector3Scale(right,  h), Vector3Scale(up,  h)));
+    Vector3 p3 = Vector3Add(center, Vector3Add(Vector3Scale(right, -h), Vector3Scale(up,  h)));
+    rlSetTexture(tex.id);
+    rlBegin(RL_QUADS);
+    rlColor4ub(tint.r, tint.g, tint.b, tint.a);
+    rlTexCoord2f(0, 0); rlVertex3f(p0.x, p0.y, p0.z);
+    rlTexCoord2f(1, 0); rlVertex3f(p1.x, p1.y, p1.z);
+    rlTexCoord2f(1, 1); rlVertex3f(p2.x, p2.y, p2.z);
+    rlTexCoord2f(0, 1); rlVertex3f(p3.x, p3.y, p3.z);
+    rlEnd();
+    rlSetTexture(0);
+}
+
+static void DrawSkyDome(Vector3 camPos, Vector3 sunDir) {
+    const int SEG = 40;
     const float R = 350.0f;
-    // elevation angle (deg) + color per ring; below-horizon ring keeps the
-    // horizon color so the dome always meets the ground haze cleanly
-    static const float ele[6] = { -5.0f, 3.0f, 12.0f, 24.0f, 42.0f, 62.0f };
-    static const unsigned char cols[7][3] = {
-        { 195, 215, 232 }, // below horizon
-        { 200, 218, 236 },
-        { 205, 222, 242 },
-        { 188, 210, 240 }, // 24 deg
-        { 150, 182, 236 }, // 42 deg
-        { 108, 148, 228 }, // 62 deg
-        {  72, 112, 208 }, // zenith
-    };
     rlBegin(RL_TRIANGLES);
     for (int r = 0; r < 5; r++) {
-        float e0 = ele[r] * DEG2RAD, e1 = ele[r + 1] * DEG2RAD;
+        float e0 = kSkyEle[r] * DEG2RAD, e1 = kSkyEle[r + 1] * DEG2RAD;
         float r0 = R * cosf(e0), y0 = R * sinf(e0);
         float r1 = R * cosf(e1), y1 = R * sinf(e1);
         for (int s = 0; s < SEG; s++) {
@@ -1800,43 +1871,55 @@ static void DrawSkyDome(Vector3 camPos) {
             float x01 = camPos.x + r0 * cosf(a1), z01 = camPos.z + r0 * sinf(a1);
             float x10 = camPos.x + r1 * cosf(a0), z10 = camPos.z + r1 * sinf(a0);
             float x11 = camPos.x + r1 * cosf(a1), z11 = camPos.z + r1 * sinf(a1);
-            rlColor4ub(cols[r][0], cols[r][1], cols[r][2], 255);
-            rlVertex3f(x00, y0, z00);
-            rlColor4ub(cols[r][0], cols[r][1], cols[r][2], 255);
-            rlVertex3f(x01, y0, z01);
-            rlColor4ub(cols[r + 1][0], cols[r + 1][1], cols[r + 1][2], 255);
-            rlVertex3f(x10, y1, z10);
-            rlColor4ub(cols[r + 1][0], cols[r + 1][1], cols[r + 1][2], 255);
-            rlVertex3f(x11, y1, z11);
-            rlColor4ub(cols[r + 1][0], cols[r + 1][1], cols[r + 1][2], 255);
-            rlVertex3f(x10, y1, z10);
-            rlColor4ub(cols[r][0], cols[r][1], cols[r][2], 255);
-            rlVertex3f(x01, y0, z01);
+            Color c00 = SkyColorAt(r, a0, e0, sunDir);
+            Color c01 = SkyColorAt(r, a1, e0, sunDir);
+            Color c10 = SkyColorAt(r + 1, a0, e1, sunDir);
+            Color c11 = SkyColorAt(r + 1, a1, e1, sunDir);
+            rlColor4ub(c00.r, c00.g, c00.b, 255); rlVertex3f(x00, y0, z00);
+            rlColor4ub(c01.r, c01.g, c01.b, 255); rlVertex3f(x01, y0, z01);
+            rlColor4ub(c10.r, c10.g, c10.b, 255); rlVertex3f(x10, y1, z10);
+            rlColor4ub(c11.r, c11.g, c11.b, 255); rlVertex3f(x11, y1, z11);
+            rlColor4ub(c10.r, c10.g, c10.b, 255); rlVertex3f(x10, y1, z10);
+            rlColor4ub(c01.r, c01.g, c01.b, 255); rlVertex3f(x01, y0, z01);
         }
     }
     // zenith cap
+    Color cz = SkyColorAt(6, 0.0f, PI*0.5f, sunDir);
     for (int s = 0; s < SEG; s++) {
         float a0 = (float)s / (float)SEG * 2.0f * PI;
         float a1 = (float)(s + 1) / (float)SEG * 2.0f * PI;
-        float e1 = ele[5] * DEG2RAD;
+        float e1 = kSkyEle[5] * DEG2RAD;
         float r1 = R * cosf(e1), y1 = R * sinf(e1);
-        rlColor4ub(cols[6][0], cols[6][1], cols[6][2], 255);
+        Color c0 = SkyColorAt(5, a0, e1, sunDir);
+        Color c1 = SkyColorAt(5, a1, e1, sunDir);
+        rlColor4ub(cz.r, cz.g, cz.b, 255);
         rlVertex3f(camPos.x, R, camPos.z);
-        rlColor4ub(cols[5][0], cols[5][1], cols[5][2], 255);
+        rlColor4ub(c0.r, c0.g, c0.b, 255);
         rlVertex3f(camPos.x + r1 * cosf(a0), y1, camPos.z + r1 * sinf(a0));
+        rlColor4ub(c1.r, c1.g, c1.b, 255);
         rlVertex3f(camPos.x + r1 * cosf(a1), y1, camPos.z + r1 * sinf(a1));
     }
     rlEnd();
 }
 
-void World_DrawSky(float time, Vector3 camPos, float limit) {
-    DrawSkyDome(camPos);
+void World_DrawSky(float time, Vector3 camPos, float limit, Vector3 sunDir) {
+    DrawSkyDome(camPos, sunDir);
     float L = limit;
-    // Opaque sun + mountains (no alpha sorting bugs). Everything sits outside
-    // the playable envelope so a 256x256 map never has scenery growing through
-    // its centre.
-    DrawSphereEx((Vector3){ L * 1.75f, 70.0f, -L * 1.75f }, 9.0f, 16, 12,
-                 (Color){ 255, 244, 210, 255 });
+    // Sun disc and layered additive halo, placed along the same direction the
+    // lit shader uses. This keeps the visible sun aligned with sun shadows on
+    // every map size (the old fixed L*1.75 position drifted on the 256 m map).
+    Vector3 sunPos = Vector3Add(camPos, Vector3Scale(sunDir, 300.0f));
+    // Soft bloom first (depth-mask off so the quads layer), then the opaque
+    // disc. The halo is drawn before the disc so the bright core sits on top
+    // instead of leaving a hole in the glow.
+    rlDrawRenderBatchActive();
+    rlDisableDepthMask();
+    BeginBlendMode(BLEND_ADDITIVE);
+    DrawSunGlow(sunPos, sunDir, 64.0f, (Color){ 255, 205, 140, 44 });
+    DrawSunGlow(sunPos, sunDir, 30.0f, (Color){ 255, 226, 172, 120 });
+    EndBlendMode();
+    rlEnableDepthMask();
+    DrawSphereEx(sunPos, 7.0f, 16, 12, (Color){ 255, 247, 220, 255 });
     Color mcol = FogShade((Color){ 100, 116, 142, 255 }, 110.0f);
     Color mhi = FogShade((Color){ 160, 175, 195, 255 }, 110.0f);
     DrawCube((Vector3){ -L - 22, 6, -L - 10 }, 30, 14, 8, mcol);

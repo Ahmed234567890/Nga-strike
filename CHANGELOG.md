@@ -6,6 +6,44 @@ Documentation rules live in [`AGENTS.md`](AGENTS.md).
 
 ## 2026-12-06
 
+### Lighting v4: map-scale sun shadows, sky sun and atmosphere
+
+- Fixed sun shadows disappearing on large maps. `Shadow_SetWorldLimit` now
+  tells the shadow system the playable half-extent; the light volume follows
+  the player up to that limit instead of clamping at ±38 m, and widens its
+  ortho box from 46 m to 58 m on maps whose half-extent exceeds 80 m (the
+  256 m city). Classic keeps the tighter, higher-detail box.
+- Reworked the lit shader: slope-scaled sun bias (crisper contact shadows,
+  less self-shadowing on grazing surfaces), a soft fade at the shadow-volume
+  edge, contact AO on walls near the ground, Blinn specular on lamp pools,
+  ground-hugging height fog, warm forward scattering toward the sun, and
+  per-pixel dithering to break 8-bit banding. Sun/ambient colours were retuned
+  for the new contrast.
+- `F6` now only turns shadow sampling off. Sun, ambient and point lighting stay
+  on, so the world no longer collapses to flat unlit vertex colours when
+  shadows are disabled. Lamp shadow lookups are also suppressed while off.
+- The sky dome now receives `sunDir` and shades a warm halo toward the sun.
+  The sun disc and its radial bloom are placed at `camPos + sunDir*300`, so
+  the visible sun agrees with the shadow direction on every map size. The old
+  fixed `limit * 1.75` position drifted off the light direction on 256 m maps,
+  and the stacked additive spheres that produced hard bullseye rings were
+  replaced with one soft generated glow sprite.
+- Moved the key light from north-east `(90,70,-90)` to south-west
+  `(-90,70,90)`. The Classic spawn faces north, so the old sun backlit every
+  wall in view and cast shadows away from the camera. The new three-quarter
+  angle lights the road-facing walls and throws readable shadows across the
+  street; the large-map spawns keep their existing palette.
+- Added a one-line startup log with shadow availability/quality/map size and a
+  log line when `F6` toggles shadows.
+- Verification: `ninja`, `ninja nga_strike_mj`, `ninja check` and
+  `ninja check-mj` all pass. Live screenshots on Classic with shadows on/off
+  confirm cast shadows on the sidewalk, trees, barrel and the right-hand
+  building while the lit shading stays intact with shadows off. A temporary
+  `F7` shadow-map dump (removed before commit) confirmed buildings and trees
+  are present in the packed depth map and that probe UVs/depths line up.
+  Camera mouse injection remains unusable in Xephyr, so sun-facing views were
+  judged from the spawn view rather than an interactive turn.
+
 ### Physics polish and test-harness fixes found during live smoke testing
 
 - Added a MuJoCo step assist. Slide-jointed capsules cannot climb the low

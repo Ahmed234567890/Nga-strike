@@ -14,7 +14,7 @@ Play solo against AI enemies, or jump into a LAN match with up to 4 players — 
 - **Explosive barrels** — shoot them to clear a room. They hurt you too.
 - **Pickups** — health and ammo crates that respawn on a timer. Random cities scatter them through sites and around the road network, and generation checks that every one is reachable.
 - **Movement** — sprint, jump, aim-down-sights with per-weapon FOV and sensitivity, and a spawn shield after respawning.
-- **Rendering** — dynamic shadow maps (off / low / high / ultra), colored point lights, distance fog, particles, tracers, bullet decals and animated first-person viewmodels. Bots outside the view frustum are culled and distant bots use a cheaper model; random-map sun shadows use a lightweight caster pass while Classic keeps the full lit-shadow pass.
+- **Rendering** — dynamic shadow maps (off / low / high / ultra) that follow the player across 256 m maps, with slope-scaled bias, contact AO, colored point lights and specular pools, height/distance fog, particles, tracers, bullet decals and animated first-person viewmodels. The sky sun and its glow track the shadow light, so the visible sun always matches the shadows. Bots outside the view frustum are culled and distant bots use a cheaper model; random-map sun shadows use a lightweight caster pass while Classic keeps the full lit-shadow pass.
 - **HUD** — health, kills, score, timer, reload/ammo display, hitmarkers, headshot banners, and directional damage indicators.
 
 ## Maps
@@ -179,7 +179,7 @@ Running with no flags starts single-player, exactly as before.
 | `R` | Reload |
 | `1` `2` `3` / Mouse wheel | Switch weapon |
 | `Esc` | Settings menu (single-player pauses the world; multiplayer keeps it running) |
-| `F6` | Toggle shadows |
+| `F6` | Toggle sun shadows (sun/ambient/point lighting stays on) |
 | `F11` | Toggle fullscreen |
 | `F12` | Save a screenshot as `nga_shot_NNN.png` |
 
@@ -257,6 +257,22 @@ Run it **from the project directory**: sound files and `nga.cfg` are loaded rela
 - The default `nga_strike` build keeps the original kinematic controller and
   compiles all physics calls as stubs, so it still builds and runs with only
   raylib + miniupnpc.
+
+### Lighting and shadows
+
+- The sun is a fixed south-west three-quarter key light. Its shadow volume
+  follows the player anywhere inside the playable map, so shadows do not stop
+  at the middle of the 100 m or 256 m cities. Classic uses a 46 m half-extent
+  box; maps with a half-extent above 80 m (the 256 m city) use 58 m.
+- `F6` (and the **Shadows: off** setting) removes shadow sampling only. Sun,
+  ambient and lamp lighting stay on, so turning shadows off does not flatten
+  the world to unlit vertex colours.
+- The sky dome, sun disc and glow are placed along the same `sunDir` used by
+  the shadow light. The sun is camera-relative, so it stays aligned with the
+  shadows on every map size.
+- Shadow quality trades map resolution and softness for speed (low 1024,
+  high 2048, ultra 4096). The shader adds slope-scaled bias, a soft volume-edge
+  fade, contact AO, lamp specular, height fog and dithering.
 
 ## Settings
 

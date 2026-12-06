@@ -117,6 +117,9 @@ int main(int argc, char** argv) {
     g.sens = st.sens;
     g.masterVol = st.volume;
     Shadow_SetQuality(&g.shadow, st.shadowQuality);
+    TraceLog(LOG_INFO, "Shadows: %s (quality %d, map %d)",
+             g.shadow.available && g.shadow.enabled ? "on" : "off",
+             g.shadow.quality, g.shadow.mapSize);
     SetMasterVolume(st.volume);
 
     int screenshotIndex = 0;
