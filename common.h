@@ -57,6 +57,7 @@ typedef struct {
     Vector3 position;   // feet
     Vector3 velocity;
     bool    grounded;
+    bool    jumpRequested; // edge-triggered, consumed by Player_Update
     float   health;
     float   spawnProtect; // seconds of damage immunity after (re)spawn
 } Player;
@@ -232,6 +233,20 @@ typedef struct {
     float   maxTime;
     Color   color;
 } Tracer;
+
+#define MAX_PROJECTILES 64
+typedef struct {
+    bool    active;
+    Vector3 position;
+    Vector3 prevPosition;
+    Vector3 origin;
+    Vector3 velocity;
+    float   damage;
+    float   headDamage;
+    float   life;
+    float   distance;
+    int     weapon;
+} Projectile;
 
 typedef struct {
     Vector3 position;

@@ -119,6 +119,7 @@ int main(int argc, char** argv) {
     Shadow_SetQuality(&g.shadow, st.shadowQuality);
     SetMasterVolume(st.volume);
 
+    int screenshotIndex = 0;
     while (!WindowShouldClose() && !g.shouldQuit) {
         // keep viewRT matched to window size (resizable)
         if (g.viewRTok && (g.viewRT.texture.width != GetScreenWidth() ||
@@ -135,6 +136,20 @@ int main(int argc, char** argv) {
         // Previously a duplicated pause branch omitted barrels/vignette and
         // caused pop-in when toggling pause.
         Game_Draw(&g);
+        // F12 dumps the current frame next to the executable. Useful for
+        // bug reports and for verifying rendering on machines where desktop
+        // capture cannot see a fullscreen GL surface.
+        if (IsKeyPressed(KEY_F12)) {
+            char shotPath[64];
+            snprintf(shotPath, sizeof(shotPath), "nga_shot_%03d.png",
+                     screenshotIndex++);
+            // raylib's TakeScreenshot can also emit a default-named file; do
+            // the two calls directly so one F12 press writes exactly one PNG.
+            Image shot = LoadImageFromScreen();
+            ExportImage(shot, shotPath);
+            UnloadImage(shot);
+            TraceLog(LOG_INFO, "screenshot: %s", shotPath);
+        }
     }
 
     Game_Unload(&g);

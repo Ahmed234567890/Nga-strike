@@ -3,6 +3,7 @@
 
 #include "common.h"
 #include "world.h"
+#include "physworld.h"
 
 // Movement tuning (m/s and rates). Sprint is animation-driven in game.c via
 // the horizontal speed Player_Update reports back.
@@ -15,11 +16,14 @@ void Player_Init(Player* p);
 // sprintWant: Shift held (game.c gates on ADS etc). inputEnabled=false ignores
 // WASD (used while a multiplayer menu is open) but still applies gravity and
 // collision so the player coasts to a stop and lands normally.
-// Reports horizontal speed + walk-bob into speedOut/bobOut; movement uses
-// acceleration, stop friction, limited air control and auto step-up.
+// Reports horizontal speed + walk-bob into speedOut/bobOut. With a non-NULL
+// MuJoCo world the capsule body owns movement/collision; otherwise the old
+// kinematic controller (acceleration, step-up, AABB sweeps) is used.
 void Player_Update(Player* p, const Box* boxes, int boxCount, float mapLimit, float yaw,
                    float dt, bool ads, bool sprintWant, bool inputEnabled,
-                   Vector2* bobOut, bool* movingOut, float* bobTime, float* speedOut);
+                   Vector2* bobOut, bool* movingOut, float* bobTime, float* speedOut,
+                   PhysWorld* phys);
+void Player_Jump(Player* p);
 void Player_Respawn(Player* p);
 bool Player_TakeDamage(Player* p, float dmg);
 

@@ -935,7 +935,8 @@ static void Enemy_DrawSimple(const Enemy* e, int index, bool fakeBlobs, float ti
 }
 
 void Enemy_DrawAll(const Enemy* enemies, int count, Vector3 playerPos,
-                   Vector3 camPos, Vector3 camFwd, float time, bool fakeBlobs) {
+                   Vector3 camPos, Vector3 camFwd, float time, bool fakeBlobs,
+                   bool drawCorpses) {
     Vector3 fwd = { camFwd.x, 0.0f, camFwd.z };
     float flen = sqrtf(fwd.x * fwd.x + fwd.z * fwd.z);
     if (flen < 0.01f) { fwd = (Vector3){ 0, 0, 1 }; flen = 1.0f; }
@@ -961,9 +962,10 @@ void Enemy_DrawAll(const Enemy* enemies, int count, Vector3 playerPos,
             }
             continue;
         }
-        // corpse
+        // corpse: only when the ragdoll layer is unavailable; otherwise the
+        // simulated body stands in for it.
         if (!e->alive) {
-            if (e->deathTimer <= 0) continue;
+            if (!drawCorpses || e->deathTimer <= 0) continue;
             float k = 1.0f - e->deathTimer / 2.6f; // 0 fresh -> 1 gone
             float fall = SmoothStepHack(ClampF(k * 2.2f, 0, 1));
             rlPushMatrix();

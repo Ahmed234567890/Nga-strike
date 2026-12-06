@@ -7,6 +7,8 @@
 #include "shadows.h"
 #include "settings.h"
 #include "net.h"
+#include "ragdoll.h"
+#include "physworld.h"
 
 typedef struct {
     Player player;
@@ -22,6 +24,7 @@ typedef struct {
     DamageNumber dmgNums[MAX_DAMAGE_NUMBERS];
     Particle particles[MAX_PARTICLES];
     Tracer tracers[MAX_TRACERS];
+    Projectile projectiles[MAX_PROJECTILES];
     Decal decals[MAX_DECALS];
     int decalCursor;
     Audio audio;
@@ -31,6 +34,7 @@ typedef struct {
     RenderTexture2D viewRT;
     bool viewRTok;
     float yaw, pitch;
+    bool mousePrimed;    // first delta after cursor lock is ignored
     float adsBlend;
     bool adsActive;
     Vector2 sway;
@@ -82,6 +86,12 @@ typedef struct {
     // LAN multiplayer state (see net.h): NET_OFF keeps the whole game exactly
     // as single-player
     NetState net;
+    // Optional MuJoCo ragdolls. NULL in the dependency-free build (stubs) or
+    // when the model fails to load; every call site treats that as "off".
+    RagdollWorld* ragdolls;
+    // Live character physics (MuJoCo build only). NULL means Player_Update
+    // falls back to the legacy kinematic controller.
+    PhysWorld* phys;
 } Game;
 
 // initialSettings may be NULL to load nga.cfg inside Game_Init. main() loads

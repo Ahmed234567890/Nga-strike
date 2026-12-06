@@ -1,7 +1,20 @@
 nga_strike_debug
+nga_strike_mj
+nga_shot_*.png
+screenshot*.png
+MUJOCO_LOG.TXT
 tests/test_world
 tests/test_sites
 tests/test_settings
 tests/test_enemy_nav
+tests/test_ragdoll
+tests/test_ragdoll_mj
+tests/test_physworld
+tests/test_physworld_mj
+tests/test_projectiles
+tests/test_projectiles_mj
 tests/.check.ok
+tests/.check_mj.ok
 tests/.settings_test.cfg
+# MuJoCo is fetched by tools/fetch_mujoco.sh, never committed.
+third_party/mujoco/

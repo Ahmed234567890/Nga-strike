@@ -12,6 +12,22 @@
 #include <string.h>
 #include <unistd.h>
 
+enum {
+    BULLET_HIT_NONE = 0,
+    BULLET_HIT_WORLD,
+    BULLET_HIT_ENEMY,
+    BULLET_HIT_PEER,
+    BULLET_HIT_BARREL,
+    BULLET_HIT_RAGDOLL,
+};
+
+// Bullets arc slightly. Full gravity (-25) made pistol shots at 90 m drop
+// almost 40 cm; this keeps the arc visible without fighting the crosshair.
+#define BULLET_GRAVITY (-4.0f)
+
+static void Game_UpdateProjectiles(Game* g, float dt);
+static void Game_DrawProjectiles(const Game* g);
+
 static Vector3 ShotDir(const Game* g, const Weapon* w, Vector3 forward) {
     float spread = w->spreadHip + (w->spreadAds - w->spreadHip) * g->adsBlend;
     if (g->moving) spread *= 1.6f;
@@ -95,6 +111,8 @@ void Game_Init(Game* g, const Settings* initialSettings) {
     Weapon_Init(g->weapons, WEAPON_COUNT);
     g->curWeapon = 0;
     World_Generate(&g->world, (WorldMode)g->set.worldMode, g->set.worldSeed);
+    g->ragdolls = Ragdoll_Create(&g->world, RAGDOLL_MAX_SLOTS);
+    g->phys = Phys_Create(&g->world, 1, 0);
     g->worldEpoch = 1;
     DamageFX_Init(g->dmgInds, MAX_DAMAGE_INDICATORS, g->dmgNums, MAX_DAMAGE_NUMBERS);
     FX_Init(g->particles, MAX_PARTICLES, g->tracers, MAX_TRACERS, g->decals, MAX_DECALS);
@@ -202,6 +220,8 @@ void Game_NewMap(Game* g, WorldMode mode, uint32_t seed) {
     if (mode != WORLD_CLASSIC && mode != WORLD_RANDOM && mode != WORLD_RANDOM_256)
         mode = WORLD_CLASSIC;
     World_Generate(&g->world, mode, seed);
+    g->ragdolls = Ragdoll_Rebuild(g->ragdolls, &g->world);
+    g->phys = Phys_Rebuild(g->phys, &g->world);
     g->worldEpoch++;
     g->nextWorldMode = mode;
     g->set.worldMode = (int)mode;
@@ -226,6 +246,8 @@ void Game_ApplyRemoteWorld(Game* g, int mode, uint32_t seed, uint32_t epoch,
         (expectedHash == 0 || World_LayoutHash(&g->world) == expectedHash))
         return;
     World_Generate(&g->world, (WorldMode)mode, seed);
+    g->ragdolls = Ragdoll_Rebuild(g->ragdolls, &g->world);
+    g->phys = Phys_Rebuild(g->phys, &g->world);
     g->worldEpoch = epoch;
     g->nextWorldMode = (WorldMode)mode;
     g->net.worldMode = (uint8_t)mode;
@@ -245,6 +267,69 @@ void Game_ApplyRemoteWorld(Game* g, int mode, uint32_t seed, uint32_t epoch,
     TraceLog(LOG_INFO, "REMOTE MAP: mode=%d seed=%u epoch=%u (%d boxes, %d loot) hash=%016llx",
              mode, seed, epoch, g->world.boxCount, g->world.pickupCount,
              (unsigned long long)hash);
+}
+
+// ---- Cosmetic death ragdolls (optional MuJoCo build) ----------------------
+// Deaths spawn a locally simulated body. The simulation is eye candy only:
+// it never feeds back into health, hitboxes, AI, scoring or networking.
+
+static RagdollStyle EnemyRagdollStyle(const Enemy* e, int index) {
+    RagdollStyle s;
+    // Same palette as Enemy_DrawAll so the animated model and the ragdoll read
+    // as the same soldier.
+    s.body = e->elite ? (Color){ 90, 30, 32, 255 }
+           : e->role == ROLE_RUSHER ? (Color){ 130, 75, 40, 255 }
+           : e->role == ROLE_MARKSMAN ? (Color){ 45, 70, 60, 255 }
+           : (index & 1) ? (Color){ 120, 60, 55, 255 }
+                         : (Color){ 52, 82, 138, 255 };
+    s.pants = (Color){ 38, 42, 52, 255 };
+    s.skin = (Color){ 214, 168, 128, 255 };
+    s.dark = (Color){ 18, 20, 26, 255 };
+    s.helmet = e->elite ? (Color){ 90, 20, 20, 255 } : (Color){ 58, 60, 58, 255 };
+    s.hasHelmet = e->hasHelmet;
+    return s;
+}
+
+static RagdollStyle PlayerRagdollStyle(const Game* g) {
+    RagdollStyle s;
+    s.body = (g->net.active && g->net.myId > 0)
+           ? Net_PlayerColor(g->net.myId) : (Color){ 52, 82, 138, 255 };
+    s.pants = (Color){ 38, 42, 52, 255 };
+    s.skin = (Color){ 214, 168, 128, 255 };
+    s.dark = (Color){ 18, 20, 26, 255 };
+    s.helmet = (Color){ 58, 60, 58, 255 };
+    s.hasHelmet = false;
+    return s;
+}
+
+// feet/yaw describe the pose the animated body had at the moment of death.
+// impulseDir is in game space and points away from the shooter (or blast).
+static void SpawnEnemyRagdoll(Game* g, int index, Vector3 hitPos,
+                              Vector3 impulseDir, float strength) {
+    if (!g->ragdolls || index < 0 || index >= MAX_ENEMIES) return;
+    const Enemy* e = &g->enemies[index];
+    RagdollStyle style = EnemyRagdollStyle(e, index);
+    Vector3 feet = { e->position.x, e->position.y - 0.9f, e->position.z };
+    uint32_t seed = (uint32_t)(index * 2654435761u)
+                  ^ (uint32_t)(g->gameTime * 1000.0f)
+                  ^ (uint32_t)(uintptr_t)e;
+    Ragdoll_Spawn(g->ragdolls, feet, e->facing, hitPos, impulseDir, strength,
+                  &style, seed);
+}
+
+static void SpawnPlayerRagdoll(Game* g) {
+    if (!g->ragdolls) return;
+    RagdollStyle style = PlayerRagdollStyle(g);
+    Vector3 dir = { g->player.velocity.x, 0.25f, g->player.velocity.z };
+    if (Vector3LengthSqr(dir) < 0.25f) {
+        dir = (Vector3){ sinf(g->yaw), 0.25f, cosf(g->yaw) };
+    }
+    Vector3 hit = { g->player.position.x, g->player.position.y + 1.2f,
+                    g->player.position.z };
+    uint32_t seed = (uint32_t)(g->gameTime * 1000.0f)
+                  ^ (uint32_t)(uintptr_t)g;
+    Ragdoll_Spawn(g->ragdolls, g->player.position, g->yaw, hit, dir, 22.0f,
+                  &style, seed);
 }
 
 static BoundingBox BarrelBox(const Barrel* b) {
@@ -283,6 +368,12 @@ static void ExplodeBarrel(Game* g, int idx, Vector3 hitPos, int credit, bool fro
                 DamageFX_SpawnNumber(g->dmgNums, MAX_DAMAGE_NUMBERS, e->position, dmg, r.killed ? 2 : 0);
                 if (r.killed) {
                     PlaySoundPitched(g->audio.enemyDie, 0.9f + RandomFloat() * 0.2f);
+                    Vector3 ragDir = d > 0.01f
+                        ? (Vector3){ (e->position.x - c.x) / d, 0.45f,
+                                     (e->position.z - c.z) / d }
+                        : (Vector3){ 0.0f, 1.0f, 0.0f };
+                    SpawnEnemyRagdoll(g, i, e->position, ragDir,
+                                      30.0f + 30.0f * (1.0f - d / BARREL_BLAST));
                     if (!g->net.active || credit == g->net.myId) {
                         g->kills++; g->score += e->elite ? 200 : 100;
                         g->hitMarkerType = 3; g->hitMarkerTimer = HITMARKER_TIME;
@@ -319,6 +410,378 @@ static void ExplodeBarrel(Game* g, int idx, Vector3 hitPos, int credit, bool fro
         Net_NotifyBarrel(&g->net, idx, c);
 }
 
+static float WeaponBulletSpeed(int weapon) {
+    if (weapon == 0) return 320.0f;   // pistol
+    if (weapon == 2) return 900.0f;   // sniper
+    return 560.0f;                    // AKR
+}
+
+static void Game_SpawnProjectile(Game* g, Vector3 start, Vector3 tracerFrom,
+                                 Vector3 dir, int weaponIdx) {
+    Weapon* w = &g->weapons[weaponIdx];
+    float speed = WeaponBulletSpeed(weaponIdx);
+    int slot = -1;
+    for (int i = 0; i < MAX_PROJECTILES; i++) {
+        if (!g->projectiles[i].active) { slot = i; break; }
+    }
+    if (slot < 0) {
+        float oldest = 1e9f;
+        for (int i = 0; i < MAX_PROJECTILES; i++) {
+            if (g->projectiles[i].life < oldest) {
+                oldest = g->projectiles[i].life;
+                slot = i;
+            }
+        }
+    }
+    if (slot < 0) return;
+
+    Projectile* p = &g->projectiles[slot];
+    memset(p, 0, sizeof(*p));
+    p->active = true;
+    p->origin = tracerFrom;
+    p->position = Vector3Add(start, Vector3Scale(dir, 0.02f));
+    p->prevPosition = p->position;
+    p->velocity = Vector3Scale(dir, speed);
+    p->damage = w->bodyDamage;
+    p->headDamage = w->headDamage;
+    p->life = w->range / speed + 0.25f;
+    p->weapon = weaponIdx;
+}
+
+// Apply a projectile impact. This is the old hitscan resolution, moved to the
+// moment the simulated bullet actually arrives. Net ownership is unchanged:
+// clients still report hits to the host through the same events.
+static void Game_ApplyBulletHit(Game* g, Projectile* p, int hitType,
+                                int hitIndex, bool headHit, Vector3 hitPos,
+                                Vector3 hitNormal, float distance, Ray ray) {
+    (void)hitNormal;
+    if (hitType == BULLET_HIT_NONE) {
+        FX_SpawnSmoke(g->particles, MAX_PARTICLES, p->origin, 1);
+        return;
+    }
+
+    g->lastHitPos = hitPos;
+    g->lastHitTimer = 0.35f;
+
+    Color tc = p->weapon == 2 ? (Color){ 140, 200, 255, 255 }
+             : p->weapon == 0 ? (Color){ 255, 225, 140, 255 }
+                              : (Color){ 255, 185, 90, 255 };
+    FX_AddTracer(g->tracers, MAX_TRACERS, p->origin, hitPos, tc);
+
+    if (hitType == BULLET_HIT_PEER) {
+        float dmg = headHit ? p->headDamage : p->damage;
+        if (p->weapon != 2 && distance > 25.0f)
+            dmg *= ClampF(1.0f - (distance - 25.0f) * 0.01f, 0.6f, 1.0f);
+        g->hits++;
+        FX_SpawnBlood(g->particles, MAX_PARTICLES, hitPos, headHit ? 12 : 6);
+        DamageFX_SpawnNumber(g->dmgNums, MAX_DAMAGE_NUMBERS, hitPos, dmg,
+                             headHit ? 1 : 0);
+        g->hitMarkerType = headHit ? 2 : 1;
+        g->hitMarkerTimer = HITMARKER_TIME;
+        Net_SendDamageTo(&g->net, hitIndex, dmg, headHit, g->player.position,
+                         g->net.myId);
+        return;
+    }
+
+    if (hitType == BULLET_HIT_BARREL) {
+        Barrel* b = &g->barrels[hitIndex];
+        if (!b->alive) return;
+        float bdmg = (p->weapon == 2) ? p->damage : p->damage * 0.9f;
+        if (g->net.active && g->net.mode == NET_CLIENT) {
+            b->flash = 0.15f;
+            FX_SpawnSpark(g->particles, MAX_PARTICLES, hitPos, 5);
+            Audio_PlayHit(&g->audio, 1.1f);
+            Net_SendBarrelHit(&g->net, hitIndex, bdmg);
+            g->hitMarkerType = 1;
+            g->hitMarkerTimer = HITMARKER_TIME;
+        } else {
+            b->health -= bdmg;
+            b->flash = 0.15f;
+            FX_SpawnSpark(g->particles, MAX_PARTICLES, hitPos, 5);
+            Audio_PlayHit(&g->audio, 1.1f);
+            if (b->health <= 0)
+                ExplodeBarrel(g, hitIndex, hitPos, g->net.myId, false);
+            else {
+                g->hitMarkerType = 1;
+                g->hitMarkerTimer = HITMARKER_TIME;
+            }
+        }
+        return;
+    }
+
+    if (hitType == BULLET_HIT_RAGDOLL) {
+        Vector3 push = Vector3Add(Vector3Normalize(ray.direction),
+                                  (Vector3){ 0.0f, 0.22f, 0.0f });
+        float strength = p->weapon == 2 ? 55.0f
+                       : (p->weapon == 0 ? 18.0f : 28.0f);
+        Ragdoll_ApplyImpulse(g->ragdolls, hitIndex, hitPos, push, strength);
+        FX_SpawnBlood(g->particles, MAX_PARTICLES, hitPos, 6);
+        FX_AddDecal(g->decals, MAX_DECALS, hitPos, 0.06f,
+                    (Color){ 110, 12, 12, 190 }, &g->decalCursor);
+        Audio_PlayHit(&g->audio, 1.0f);
+        g->hitMarkerType = 1;
+        g->hitMarkerTimer = HITMARKER_TIME;
+        return;
+    }
+
+    if (hitType == BULLET_HIT_WORLD) {
+        Audio_PlayHit(&g->audio, 0.9f + RandomFloat() * 0.2f);
+        FX_SpawnSpark(g->particles, MAX_PARTICLES, hitPos, 7);
+        FX_SpawnSmoke(g->particles, MAX_PARTICLES, hitPos, 1);
+        FX_AddDecal(g->decals, MAX_DECALS, hitPos, 0.05f,
+                    (Color){ 20, 15, 10, 200 }, &g->decalCursor);
+        return;
+    }
+
+    if (hitType != BULLET_HIT_ENEMY) return;
+    if (hitIndex < 0 || hitIndex >= MAX_ENEMIES) return;
+    Enemy* e = &g->enemies[hitIndex];
+    if (!e->alive) return;
+
+    BoundingBox hb = Enemy_HeadBox(e);
+    RayCollision hh = GetRayCollisionBox(ray, hb);
+    float segDist = Vector3Distance(ray.position, hitPos);
+    HitZone zone = Enemy_ClassifyHit(e, hitPos, hh.hit,
+                                     hh.hit ? hh.distance : 1e9f, segDist);
+    float dmg = p->damage;
+    if (zone == HIT_HEAD) dmg = p->headDamage;
+    else if (zone == HIT_LEG) dmg = p->damage * 0.72f;
+    else if (zone == HIT_HELMET) dmg = 12.0f;
+    if (p->weapon != 2 && distance > 25.0f)
+        dmg *= ClampF(1.0f - (distance - 25.0f) * 0.01f, 0.6f, 1.0f);
+
+    if (g->net.active && g->net.mode == NET_CLIENT) {
+        g->hits++;
+        if (zone == HIT_HELMET) {
+            FX_SpawnHelmetPop(g->particles, MAX_PARTICLES, hitPos);
+            Audio_PlayHelmetPing(&g->audio);
+            DamageFX_SpawnNumber(g->dmgNums, MAX_DAMAGE_NUMBERS, hitPos, 0, 0);
+        } else if (zone == HIT_HEAD) {
+            FX_SpawnHeadBlood(g->particles, MAX_PARTICLES, hitPos, 12);
+            Audio_PlayHeadshot(&g->audio);
+            DamageFX_SpawnNumber(g->dmgNums, MAX_DAMAGE_NUMBERS, hitPos, dmg, 1);
+        } else {
+            FX_SpawnBlood(g->particles, MAX_PARTICLES, hitPos,
+                          zone == HIT_LEG ? 4 : 6);
+            Audio_PlayEnemyHurt(&g->audio, 0.9f + RandomFloat() * 0.2f);
+            DamageFX_SpawnNumber(g->dmgNums, MAX_DAMAGE_NUMBERS, hitPos, dmg, 0);
+        }
+        g->hitMarkerType = zone == HIT_HEAD ? 2 : 1;
+        g->hitMarkerTimer = HITMARKER_TIME;
+        Net_SendEnemyHit(&g->net, hitIndex, (int)zone, dmg, hitPos);
+        return;
+    }
+
+    HitResult r = Enemy_ApplyDamage(e, dmg, zone);
+    e->alertTimer = 3.5f;
+    e->lastSeenPos = g->player.position;
+    g->hits++;
+
+    if (zone == HIT_HELMET && r.helmetPopped) {
+        g->helmetPops++;
+        Vector3 hp = { e->position.x, e->position.y + 0.9f, e->position.z };
+        FX_SpawnHelmetPop(g->particles, MAX_PARTICLES, hp);
+        FX_AddDecal(g->decals, MAX_DECALS, hitPos, 0.04f,
+                    (Color){ 60, 60, 62, 220 }, &g->decalCursor);
+        Audio_PlayHelmetPing(&g->audio);
+        DamageFX_SpawnNumber(g->dmgNums, MAX_DAMAGE_NUMBERS, hitPos, 0, 0);
+        g->hitMarkerType = 1;
+        g->hitMarkerTimer = HITMARKER_TIME;
+    } else {
+        bool isHead = (zone == HIT_HEAD);
+        if (isHead) {
+            g->headshots++;
+            g->headshotStreak++;
+            g->headshotStreakTimer = 4.0f;
+            g->headshotBanner = 1.4f;
+            FX_SpawnHeadBlood(g->particles, MAX_PARTICLES, hitPos, 12);
+            FX_AddDecal(g->decals, MAX_DECALS, hitPos, 0.09f,
+                        (Color){ 150, 15, 15, 220 }, &g->decalCursor);
+            Audio_PlayHeadshot(&g->audio);
+        } else {
+            FX_SpawnBlood(g->particles, MAX_PARTICLES, hitPos,
+                          zone == HIT_LEG ? 4 : 6);
+            if (!r.killed)
+                Audio_PlayEnemyHurt(&g->audio, 0.9f + RandomFloat() * 0.2f);
+        }
+        bool killed = r.killed;
+        int dtype = 0;
+        if (killed && isHead) dtype = 2;
+        else if (killed) dtype = 2;
+        else if (isHead) dtype = 1;
+        DamageFX_SpawnNumber(g->dmgNums, MAX_DAMAGE_NUMBERS, hitPos, dmg, dtype);
+        if (killed) {
+            PlaySoundPitched(g->audio.enemyDie, 0.9f + RandomFloat() * 0.2f);
+            Vector3 ragDir = Vector3Subtract(hitPos, p->origin);
+            SpawnEnemyRagdoll(g, hitIndex, hitPos, ragDir,
+                              p->weapon == 2 ? 55.0f : (isHead ? 34.0f : 24.0f));
+            FX_SpawnBlood(g->particles, MAX_PARTICLES, e->position, 10);
+            FX_AddDecal(g->decals, MAX_DECALS,
+                        (Vector3){ e->position.x, 0.10f, e->position.z },
+                        0.5f, (Color){ 140, 10, 10, 180 }, &g->decalCursor);
+            g->kills++;
+            int bonus = isHead ? 150 + g->headshotStreak * 25 : 100;
+            if (e->elite) bonus += 100;
+            g->score += bonus;
+            g->hitMarkerType = isHead ? 4 : 3;
+            g->trauma = fminf(1.0f, g->trauma + (isHead ? 0.18f : 0.1f));
+            if (g->net.active && g->net.mode == NET_HOST)
+                Net_NotifyEnemyKilled(&g->net, g->net.myId, isHead, e->elite);
+        } else {
+            g->hitMarkerType = isHead ? 2 : (zone == HIT_LEG ? 1 : 1);
+        }
+        g->hitMarkerTimer = HITMARKER_TIME;
+    }
+}
+
+static void Game_UpdateProjectiles(Game* g, float dt) {
+    for (int i = 0; i < MAX_PROJECTILES; i++) {
+        Projectile* p = &g->projectiles[i];
+        if (!p->active) continue;
+
+        p->prevPosition = p->position;
+        p->velocity.y += BULLET_GRAVITY * dt;
+        Vector3 next = Vector3Add(p->position,
+                                  Vector3Scale(p->velocity, dt));
+        Vector3 seg = Vector3Subtract(next, p->position);
+        float segLen = Vector3Length(seg);
+        if (segLen < 1e-5f) {
+            p->life -= dt;
+            if (p->life <= 0.0f) p->active = false;
+            continue;
+        }
+        Vector3 dir = Vector3Scale(seg, 1.0f / segLen);
+        Ray ray = { p->position, dir };
+
+        float nearest = segLen;
+        int hitType = BULLET_HIT_NONE;
+        int hitIndex = -1;
+        bool headHit = false;
+        Vector3 hitPos = next;
+        Vector3 hitNormal = { 0, 1, 0 };
+
+        Vector3 wp = { 0 };
+        float wd = World_RayHitBoxes(ray, g->world.boxes, g->world.boxCount, &wp);
+        if (wd > 0.0f && wd < nearest) {
+            nearest = wd;
+            hitType = BULLET_HIT_WORLD;
+            hitIndex = -1;
+            headHit = false;
+            hitPos = wp;
+        }
+
+        // The ground is a plane, not a collision box.
+        if (next.y < 0.0f && p->position.y >= 0.0f) {
+            float t = p->position.y / (p->position.y - next.y);
+            float gd = segLen * t;
+            if (gd < nearest) {
+                nearest = gd;
+                hitType = BULLET_HIT_WORLD;
+                hitIndex = -1;
+                headHit = false;
+                hitPos = Vector3Lerp(p->position, next, t);
+                hitNormal = (Vector3){ 0, 1, 0 };
+            }
+        }
+
+        for (int e = 0; e < MAX_ENEMIES; e++) {
+            if (!g->enemies[e].alive) continue;
+            RayCollision rc = GetRayCollisionBox(ray, Enemy_BodyBox(&g->enemies[e]));
+            if (rc.hit && rc.distance < nearest) {
+                nearest = rc.distance;
+                hitType = BULLET_HIT_ENEMY;
+                hitIndex = e;
+                headHit = false;
+                hitPos = rc.point;
+                hitNormal = rc.normal;
+            }
+        }
+
+        if (g->net.active) {
+            for (int n = 0; n < NET_MAX_PLAYERS; n++) {
+                const NetPeer* peer = &g->net.peers[n];
+                if (!peer->used || peer->id == g->net.myId ||
+                    !(peer->flags & NETF_ALIVE)) continue;
+                Vector3 bc = { peer->pos.x, peer->pos.y + 1.02f, peer->pos.z };
+                Vector3 bh = { 0.38f, 0.95f, 0.32f };
+                RayCollision rc = GetRayCollisionBox(
+                    ray, (BoundingBox){ Vector3Subtract(bc, bh),
+                                        Vector3Add(bc, bh) });
+                if (!rc.hit || rc.distance >= nearest) continue;
+                Vector3 hc = { peer->pos.x, peer->pos.y + 1.78f, peer->pos.z };
+                Vector3 hh = { 0.19f, 0.19f, 0.17f };
+                RayCollision rh = GetRayCollisionBox(
+                    ray, (BoundingBox){ Vector3Subtract(hc, hh),
+                                        Vector3Add(hc, hh) });
+                bool head = rh.hit && rh.distance <= rc.distance + 0.05f;
+                nearest = head ? rh.distance : rc.distance;
+                hitType = BULLET_HIT_PEER;
+                hitIndex = peer->id;
+                headHit = head;
+                hitPos = head ? rh.point : rc.point;
+                hitNormal = head ? rh.normal : rc.normal;
+            }
+        }
+
+        for (int b = 0; b < MAX_BARRELS; b++) {
+            if (!g->barrels[b].alive) continue;
+            RayCollision rc = GetRayCollisionBox(ray, BarrelBox(&g->barrels[b]));
+            if (rc.hit && rc.distance < nearest) {
+                nearest = rc.distance;
+                hitType = BULLET_HIT_BARREL;
+                hitIndex = b;
+                headHit = false;
+                hitPos = rc.point;
+                hitNormal = rc.normal;
+            }
+        }
+
+        if (g->ragdolls) {
+            int slot = -1, part = -1;
+            Vector3 rp = { 0 }, rn = { 0 };
+            float rd = Ragdoll_Raycast(g->ragdolls, ray, nearest, &slot, &part,
+                                       &rp, &rn);
+            if (rd > 0.0f && rd < nearest) {
+                nearest = rd;
+                hitType = BULLET_HIT_RAGDOLL;
+                hitIndex = slot;
+                headHit = false;
+                hitPos = rp;
+                hitNormal = rn;
+            }
+        }
+
+        if (hitType != BULLET_HIT_NONE) {
+            p->active = false;
+            Game_ApplyBulletHit(g, p, hitType, hitIndex, headHit, hitPos,
+                                hitNormal, p->distance + nearest, ray);
+        } else {
+            p->position = next;
+            p->distance += segLen;
+            p->life -= dt;
+            if (p->life <= 0.0f) {
+                Color tc = p->weapon == 2 ? (Color){ 140, 200, 255, 255 }
+                         : p->weapon == 0 ? (Color){ 255, 225, 140, 255 }
+                                          : (Color){ 255, 185, 90, 255 };
+                FX_AddTracer(g->tracers, MAX_TRACERS, p->origin, p->position, tc);
+                p->active = false;
+            }
+        }
+    }
+}
+
+static void Game_DrawProjectiles(const Game* g) {
+    for (int i = 0; i < MAX_PROJECTILES; i++) {
+        const Projectile* p = &g->projectiles[i];
+        if (!p->active) continue;
+        Color c = p->weapon == 2 ? (Color){ 150, 210, 255, 255 }
+                : p->weapon == 0 ? (Color){ 255, 225, 140, 255 }
+                                 : (Color){ 255, 185, 90, 255 };
+        DrawLine3D(p->prevPosition, p->position, c);
+        DrawSphereEx(p->position, 0.018f, 4, 3, c);
+    }
+}
+
 static void Game_Fire(Game* g, Weapon* w, Vector3 forward) {
     g->fireCd = w->fireRate;
     g->muzzleTimer = MUZZLE_FLASH_TIME;
@@ -328,193 +791,23 @@ static void Game_Fire(Game* g, Weapon* w, Vector3 forward) {
     Audio_PlayShot(&g->audio, g->curWeapon, 0.96f + RandomFloat() * 0.08f);
 
     Vector3 dir = ShotDir(g, w, forward);
-    Ray ray = { g->camera.position, dir };
-
-    float nearest = 1e9f;
-    Vector3 hitPos = { 0 };
-    bool didHit = false;
-    int hitEnemy = -1;
-    int hitBarrel = -1;
-    int hitPeer = -1;
-    bool hitPeerHead = false;
-    bool wallHit = false;
-
-    Vector3 wallP = { 0 };
-    float wd = World_RayHitBoxes(ray, g->world.boxes, g->world.boxCount, &wallP);
-    if (wd > 0 && wd < nearest) { nearest = wd; hitPos = wallP; didHit = true; hitEnemy = -1; hitBarrel = -1; hitPeer = -1; wallHit = true; }
-
-    for (int i = 0; i < MAX_ENEMIES; i++) {
-        if (!g->enemies[i].alive) continue;
-        BoundingBox bb = Enemy_BodyBox(&g->enemies[i]);
-        RayCollision rc = GetRayCollisionBox(ray, bb);
-        if (rc.hit && rc.distance < nearest && rc.distance < w->range) {
-            nearest = rc.distance; hitPos = rc.point; didHit = true; hitEnemy = i; hitBarrel = -1; hitPeer = -1; wallHit = false;
-        }
-    }
-    // remote players (LAN): body + head boxes, same damage rules as enemies
-    if (g->net.active) {
-        for (int i = 0; i < NET_MAX_PLAYERS; i++) {
-            const NetPeer* p = &g->net.peers[i];
-            if (!p->used || p->id == g->net.myId || !(p->flags & NETF_ALIVE)) continue;
-            Vector3 bc = { p->pos.x, p->pos.y + 1.02f, p->pos.z };
-            Vector3 bh = { 0.38f, 0.95f, 0.32f };
-            RayCollision rc = GetRayCollisionBox(ray, (BoundingBox){ Vector3Subtract(bc, bh), Vector3Add(bc, bh) });
-            if (!rc.hit || rc.distance >= nearest || rc.distance >= w->range) continue;
-            Vector3 hc = { p->pos.x, p->pos.y + 1.78f, p->pos.z };
-            Vector3 hh = { 0.19f, 0.19f, 0.17f };
-            RayCollision rh = GetRayCollisionBox(ray, (BoundingBox){ Vector3Subtract(hc, hh), Vector3Add(hc, hh) });
-            bool head = rh.hit && rh.distance <= rc.distance + 0.05f;
-            nearest = head ? rh.distance : rc.distance;
-            hitPos = head ? rh.point : rc.point;
-            didHit = true;
-            hitEnemy = -1; hitBarrel = -1; hitPeer = p->id; hitPeerHead = head; wallHit = false;
-        }
-    }
-    for (int i = 0; i < MAX_BARRELS; i++) {
-        if (!g->barrels[i].alive) continue;
-        BoundingBox bb = BarrelBox(&g->barrels[i]);
-        RayCollision rc = GetRayCollisionBox(ray, bb);
-        if (rc.hit && rc.distance < nearest && rc.distance < w->range) {
-            nearest = rc.distance; hitPos = rc.point; didHit = true; hitEnemy = -1; hitBarrel = i; hitPeer = -1; wallHit = false;
-        }
-    }
-    if (!didHit) hitPos = Vector3Add(ray.position, Vector3Scale(ray.direction, 120.0f));
-
     Vector3 up = { 0, 1, 0 };
     Vector3 right = Vector3Normalize(Vector3CrossProduct(forward, up));
     Vector3 muzzle = Vector3Add(g->camera.position, Vector3Scale(forward, 0.6f));
     muzzle = Vector3Add(muzzle, Vector3Scale(right, 0.12f));
     muzzle.y -= 0.08f;
-    Color tc = (g->curWeapon == 2) ? (Color){ 140, 200, 255, 255 } : (Color){ 255, 220, 130, 255 };
-    FX_AddTracer(g->tracers, MAX_TRACERS, muzzle, hitPos, tc);
+
+    // The bullet starts at the eye so the crosshair is truthful, but its
+    // tracer is drawn from the weapon muzzle.
+    Game_SpawnProjectile(g, g->camera.position, muzzle, dir, g->curWeapon);
+
+    Color tc = (g->curWeapon == 2) ? (Color){ 140, 200, 255, 255 }
+                                   : (Color){ 255, 220, 130, 255 };
+    FX_AddTracer(g->tracers, MAX_TRACERS, muzzle,
+                 Vector3Add(muzzle, Vector3Scale(dir, 0.45f)), tc);
     FX_SpawnMuzzleSmoke(g->particles, MAX_PARTICLES, muzzle, forward, 1);
     FX_SpawnCasing(g->particles, MAX_PARTICLES, muzzle, right);
     g->trauma = fminf(1.0f, g->trauma + (g->curWeapon == 2 ? 0.22f : 0.06f));
-
-    if (didHit) { g->lastHitPos = hitPos; g->lastHitTimer = 0.35f; }
-
-    if (hitPeer >= 0) {
-        // PvP hit: victim applies the damage on their own machine
-        float dmg = hitPeerHead ? w->headDamage : w->bodyDamage;
-        if (g->curWeapon != 2 && nearest > 25.0f) dmg *= ClampF(1.0f - (nearest - 25.0f) * 0.01f, 0.6f, 1.0f);
-        g->hits++;
-        FX_SpawnBlood(g->particles, MAX_PARTICLES, hitPos, hitPeerHead ? 12 : 6);
-        DamageFX_SpawnNumber(g->dmgNums, MAX_DAMAGE_NUMBERS, hitPos, dmg, hitPeerHead ? 1 : 0);
-        g->hitMarkerType = hitPeerHead ? 2 : 1;
-        g->hitMarkerTimer = HITMARKER_TIME;
-        Net_SendDamageTo(&g->net, hitPeer, dmg, hitPeerHead, g->player.position, g->net.myId);
-    } else if (hitBarrel >= 0) {
-        Barrel* b = &g->barrels[hitBarrel];
-        float bdmg = (g->curWeapon == 2) ? w->bodyDamage : w->bodyDamage * 0.9f;
-        if (g->net.active && g->net.mode == NET_CLIENT) {
-            // host owns barrel health: report the hit, local feedback only
-            b->flash = 0.15f;
-            FX_SpawnSpark(g->particles, MAX_PARTICLES, hitPos, 5);
-            Audio_PlayHit(&g->audio, 1.1f);
-            Net_SendBarrelHit(&g->net, hitBarrel, bdmg);
-            g->hitMarkerType = 1; g->hitMarkerTimer = HITMARKER_TIME;
-        } else {
-            b->health -= bdmg;
-            b->flash = 0.15f;
-            FX_SpawnSpark(g->particles, MAX_PARTICLES, hitPos, 5);
-            Audio_PlayHit(&g->audio, 1.1f);
-            if (b->health <= 0) ExplodeBarrel(g, hitBarrel, hitPos, g->net.myId, false);
-            else { g->hitMarkerType = 1; g->hitMarkerTimer = HITMARKER_TIME; }
-        }
-    } else if (hitEnemy >= 0) {
-        Enemy* e = &g->enemies[hitEnemy];
-        BoundingBox hb = Enemy_HeadBox(e);
-        RayCollision hh = GetRayCollisionBox(ray, hb);
-        HitZone zone = Enemy_ClassifyHit(e, hitPos, hh.hit, hh.hit ? hh.distance : 1e9f, nearest);
-        float dmg = w->bodyDamage;
-        if (zone == HIT_HEAD) dmg = w->headDamage;
-        else if (zone == HIT_LEG) dmg = w->bodyDamage * 0.72f;
-        else if (zone == HIT_HELMET) dmg = 12.0f; // chip through helmet
-        if (g->curWeapon != 2 && nearest > 25.0f) dmg *= ClampF(1.0f - (nearest - 25.0f) * 0.01f, 0.6f, 1.0f);
-
-        if (g->net.active && g->net.mode == NET_CLIENT) {
-            // host owns enemy health: report the hit, show local feedback
-            g->hits++;
-            if (zone == HIT_HELMET) {
-                FX_SpawnHelmetPop(g->particles, MAX_PARTICLES, hitPos);
-                Audio_PlayHelmetPing(&g->audio);
-                DamageFX_SpawnNumber(g->dmgNums, MAX_DAMAGE_NUMBERS, hitPos, 0, 0);
-            } else if (zone == HIT_HEAD) {
-                FX_SpawnHeadBlood(g->particles, MAX_PARTICLES, hitPos, 12);
-                Audio_PlayHeadshot(&g->audio);
-                DamageFX_SpawnNumber(g->dmgNums, MAX_DAMAGE_NUMBERS, hitPos, dmg, 1);
-            } else {
-                FX_SpawnBlood(g->particles, MAX_PARTICLES, hitPos, zone == HIT_LEG ? 4 : 6);
-                Audio_PlayEnemyHurt(&g->audio, 0.9f + RandomFloat() * 0.2f);
-                DamageFX_SpawnNumber(g->dmgNums, MAX_DAMAGE_NUMBERS, hitPos, dmg, 0);
-            }
-            g->hitMarkerType = zone == HIT_HEAD ? 2 : 1;
-            g->hitMarkerTimer = HITMARKER_TIME;
-            Net_SendEnemyHit(&g->net, hitEnemy, (int)zone, dmg, hitPos);
-        } else {
-
-        HitResult r = Enemy_ApplyDamage(e, dmg, zone);
-        e->alertTimer = 3.5f;
-        e->lastSeenPos = g->player.position; // they know where the shot came from
-        g->hits++;
-
-        if (zone == HIT_HELMET && r.helmetPopped) {
-            g->helmetPops++;
-            Vector3 hp = { e->position.x, e->position.y + 0.9f, e->position.z };
-            FX_SpawnHelmetPop(g->particles, MAX_PARTICLES, hp);
-            FX_AddDecal(g->decals, MAX_DECALS, hitPos, 0.04f, (Color){ 60, 60, 62, 220 }, &g->decalCursor);
-            Audio_PlayHelmetPing(&g->audio);
-            DamageFX_SpawnNumber(g->dmgNums, MAX_DAMAGE_NUMBERS, hitPos, 0, 0);
-            // floating text handled via banner lite
-            g->hitMarkerType = 1; g->hitMarkerTimer = HITMARKER_TIME;
-        } else {
-            bool isHead = (zone == HIT_HEAD);
-            if (isHead) {
-                g->headshots++;
-                g->headshotStreak++;
-                g->headshotStreakTimer = 4.0f;
-                g->headshotBanner = 1.4f;
-                FX_SpawnHeadBlood(g->particles, MAX_PARTICLES, hitPos, 12);
-                FX_AddDecal(g->decals, MAX_DECALS, hitPos, 0.09f, (Color){ 150, 15, 15, 220 }, &g->decalCursor);
-                Audio_PlayHeadshot(&g->audio);
-            } else {
-                FX_SpawnBlood(g->particles, MAX_PARTICLES, hitPos, zone == HIT_LEG ? 4 : 6);
-                if (!r.killed) Audio_PlayEnemyHurt(&g->audio, 0.9f + RandomFloat() * 0.2f);
-            }
-            bool killed = r.killed;
-            int dtype = 0;
-            if (killed && isHead) dtype = 2;
-            else if (killed) dtype = 2;
-            else if (isHead) dtype = 1;
-            // show actual damage (helmet pop shows 0 separately)
-            DamageFX_SpawnNumber(g->dmgNums, MAX_DAMAGE_NUMBERS, hitPos, dmg, dtype);
-            if (killed) {
-                PlaySoundPitched(g->audio.enemyDie, 0.9f + RandomFloat() * 0.2f);
-                FX_SpawnBlood(g->particles, MAX_PARTICLES, e->position, 10);
-                FX_AddDecal(g->decals, MAX_DECALS, (Vector3){ e->position.x, 0.10f, e->position.z },
-                            0.5f, (Color){ 140, 10, 10, 180 }, &g->decalCursor);
-                g->kills++;
-                int bonus = isHead ? 150 + g->headshotStreak * 25 : 100;
-                if (e->elite) bonus += 100;
-                g->score += bonus;
-                g->hitMarkerType = isHead ? 4 : 3;
-                g->trauma = fminf(1.0f, g->trauma + (isHead ? 0.18f : 0.1f));
-                if (g->net.active && g->net.mode == NET_HOST)
-                    Net_NotifyEnemyKilled(&g->net, g->net.myId, isHead, e->elite);
-            } else {
-                g->hitMarkerType = isHead ? 2 : (zone == HIT_LEG ? 1 : 1);
-            }
-            g->hitMarkerTimer = HITMARKER_TIME;
-        }
-        }
-    } else if (wallHit) {
-        Audio_PlayHit(&g->audio, 0.9f + RandomFloat() * 0.2f);
-        FX_SpawnSpark(g->particles, MAX_PARTICLES, hitPos, 7);
-        FX_SpawnSmoke(g->particles, MAX_PARTICLES, hitPos, 1);
-        FX_AddDecal(g->decals, MAX_DECALS, hitPos, 0.05f, (Color){ 20, 15, 10, 200 }, &g->decalCursor);
-    } else {
-        FX_SpawnSmoke(g->particles, MAX_PARTICLES, muzzle, 1);
-    }
 
     g->pitch += w->recoilPitch * RandRange(0.9f, 1.3f);
     g->yaw += (RandomFloat() - 0.5f) * w->recoilYaw;
@@ -581,6 +874,9 @@ static void Game_ApplyNetEvents(Game* g) {
             if (r.killed) {
                 PlaySoundPitched(g->audio.enemyDie, 0.9f + RandomFloat() * 0.2f);
                 FX_SpawnBlood(g->particles, MAX_PARTICLES, en->position, 10);
+                Vector3 ragDir = Vector3Subtract(en->position, e->a);
+                SpawnEnemyRagdoll(g, e->i0, e->a, ragDir,
+                                  zone == HIT_HEAD ? 34.0f : 24.0f);
                 FX_AddDecal(g->decals, MAX_DECALS, (Vector3){ en->position.x, 0.10f, en->position.z },
                             0.5f, (Color){ 140, 10, 10, 180 }, &g->decalCursor);
                 Net_NotifyEnemyKilled(&g->net, e->i2, zone == HIT_HEAD, en->elite);
@@ -615,6 +911,11 @@ static void Game_ApplyNetEvents(Game* g) {
         case NEV_ENEMY_DIE: {
             PlaySoundPitched(g->audio.enemyDie, 0.9f + RandomFloat() * 0.2f);
             FX_SpawnBlood(g->particles, MAX_PARTICLES, e->a, 10);
+            if (e->i0 >= 0 && e->i0 < MAX_ENEMIES) {
+                float ragAng = RandomFloat() * 2.0f * PI;
+                Vector3 ragDir = { sinf(ragAng), 0.25f, cosf(ragAng) };
+                SpawnEnemyRagdoll(g, e->i0, e->a, ragDir, 20.0f);
+            }
             break;
         }
         case NEV_NOISE: {
@@ -663,7 +964,7 @@ void Game_Update(Game* g, float dt) {
         TraceLog(LOG_INFO, "menu %s (%s)", g->paused ? "opened" : "closed",
                  g->net.active ? "multiplayer: world keeps running" : "single-player: world paused");
         if (g->paused) { EnableCursor(); SetMasterVolume(g->masterVol * 0.25f); }
-        else { DisableCursor(); SetMasterVolume(g->masterVol); }
+        else { DisableCursor(); g->mousePrimed = false; SetMasterVolume(g->masterVol); }
     }
     if (g->paused && !g->net.active) return; // SP: settings menu freezes the world
 
@@ -704,14 +1005,26 @@ void Game_Update(Game* g, float dt) {
     g->camera.fovy = baseFov + (w->adsFov - baseFov) * g->adsBlend + 4.0f * g->sprintBlend;
 
     float sensMult = 1.0f + (w->adsSens - 1.0f) * g->adsBlend;
-    Vector2 md = menuOpen ? (Vector2){ 0, 0 } : GetMouseDelta();
+    // Ignore the first delta after the cursor is grabbed and any warp-sized
+    // delta (focus change, compositor recentre). Without this the camera can
+    // snap down/around on launch or when the window regains focus.
+    Vector2 md = { 0, 0 };
+    if (!menuOpen && IsWindowFocused()) {
+        Vector2 raw = GetMouseDelta();
+        if (!g->mousePrimed) {
+            g->mousePrimed = true;
+        } else if (fabsf(raw.x) < 250.0f && fabsf(raw.y) < 250.0f) {
+            md = raw;
+        }
+    } else {
+        g->mousePrimed = false;
+    }
     g->yaw -= md.x * g->sens * sensMult;
     g->pitch -= md.y * g->sens * sensMult;
     g->pitch = ClampF(g->pitch, -1.5f, 1.5f);
 
     if (!mpDead && !menuOpen && IsKeyPressed(KEY_SPACE) && g->player.grounded) {
-        g->player.velocity.y = JUMP_SPEED;
-        g->player.grounded = false;
+        Player_Jump(&g->player);
         PlaySoundPitched(g->audio.jump, 0.95f + RandomFloat() * 0.1f);
         FX_SpawnDirtKick(g->particles, MAX_PARTICLES, g->player.position, 4);
     }
@@ -725,7 +1038,8 @@ void Game_Update(Game* g, float dt) {
         g->player.velocity = (Vector3){ 0, 0, 0 };
     } else {
         Player_Update(&g->player, g->world.boxes, g->world.boxCount, g->world.limit, g->yaw, dt,
-                      g->adsActive, sprintWant, !menuOpen, &g->bob, &g->moving, &g->bobTime, &g->moveSpeed);
+                      g->adsActive, sprintWant, !menuOpen, &g->bob, &g->moving, &g->bobTime, &g->moveSpeed,
+                      g->phys);
     }
     float sprintTarget = (g->moveSpeed > 9.2f && g->player.grounded) ? 1.0f : 0.0f;
     g->sprintBlend += (sprintTarget - g->sprintBlend) * (1.0f - expf(-9.0f * dt));
@@ -936,6 +1250,9 @@ void Game_Update(Game* g, float dt) {
                               r.killed ? 10 : 4);
                 if (r.killed) {
                     PlaySoundPitched(g->audio.enemyDie, 0.9f + RandomFloat() * 0.2f);
+                    float ragAng = RandomFloat() * 2.0f * PI;
+                    Vector3 ragDir = { sinf(ragAng), 0.25f, cosf(ragAng) };
+                    SpawnEnemyRagdoll(g, eidx, victim->position, ragDir, 22.0f);
                     FX_AddDecal(g->decals, MAX_DECALS,
                                 (Vector3){ victim->position.x, 0.10f, victim->position.z },
                                 0.5f, (Color){ 140, 10, 10, 180 }, &g->decalCursor);
@@ -968,10 +1285,12 @@ void Game_Update(Game* g, float dt) {
                 g->reloading = false;
                 g->damageFlash = 1.0f;
                 g->trauma = fminf(1.0f, g->trauma + 0.6f);
+                SpawnPlayerRagdoll(g);
                 int killer = (g->net.lastAttackerTime > 0) ? g->net.lastAttackerId : 0;
                 Net_SendKill(&g->net, killer, 0, false);
             }
         } else {
+            SpawnPlayerRagdoll(g);
             Player_Respawn(&g->player);
             for (int k = 0; k < WEAPON_COUNT; k++) {
                 g->weapons[k].ammoInMag = g->weapons[k].magSize;
@@ -1058,6 +1377,11 @@ void Game_Update(Game* g, float dt) {
             g->net.spawnApplied = true;
         }
     }
+
+    // Cosmetic death bodies are simulated last so a kill spawned by gameplay
+    // or a net event this frame gets its first physics step immediately.
+    Game_UpdateProjectiles(g, dt);
+    Ragdoll_Update(g->ragdolls, dt);
 }
 
 static void DrawBarrels(const Barrel* barrels, int n, float time, bool fakeBlobs) {
@@ -1271,7 +1595,9 @@ void Game_Draw(Game* g) {
         DrawBarrels(g->barrels, MAX_BARRELS, g->gameTime, false);
         Pickup_Draw(g->pickups, MAX_PICKUPS, g->camera.position);
         Enemy_DrawAll(g->enemies, MAX_ENEMIES, g->player.position,
-                      g->camera.position, camFwd, g->gameTime, false);
+                      g->camera.position, camFwd, g->gameTime, false,
+                      g->ragdolls == NULL);
+        Ragdoll_Draw(g->ragdolls, false, g->gameTime);
         Player_DrawShadowBody(&g->player, g->yaw, g->pitch);
         Net_DrawBodies(&g->net, g->gameTime, false);
         Shadow_EndCasterPass(&g->shadow);
@@ -1298,9 +1624,12 @@ void Game_Draw(Game* g) {
     DrawBarrels(g->barrels, MAX_BARRELS, g->gameTime, !sh);
     Pickup_Draw(g->pickups, MAX_PICKUPS, g->camera.position);
     Enemy_DrawAll(g->enemies, MAX_ENEMIES, g->player.position,
-                  g->camera.position, camFwd, g->gameTime, !sh);
+                  g->camera.position, camFwd, g->gameTime, !sh,
+                  g->ragdolls == NULL);
+    Ragdoll_Draw(g->ragdolls, true, g->gameTime);
     Net_DrawBodies(&g->net, g->gameTime, true); // remote players (lit pass)
     if (sh) Shadow_Release(&g->shadow);
+    Game_DrawProjectiles(g);
     FX_Draw(g->particles, MAX_PARTICLES, g->tracers, MAX_TRACERS, g->decals, MAX_DECALS);
     if (g->lastHitTimer > 0) {
         float t = g->lastHitTimer / 0.35f;
@@ -1377,6 +1706,10 @@ void Game_Draw(Game* g) {
 }
 
 void Game_Unload(Game* g) {
+    Ragdoll_Destroy(g->ragdolls);
+    g->ragdolls = NULL;
+    Phys_Destroy(g->phys);
+    g->phys = NULL;
     Net_Shutdown(&g->net);
     Shadow_Unload(&g->shadow);
     Audio_Unload(&g->audio);

@@ -181,6 +181,39 @@
       join/reconnect all matched live remap hash `9d27a1377438f022`; no
       `NEW MAP` or config write occurred before confirmation
 
+## Phase 15: Native MuJoCo Physics, Shootable Ragdolls & Projectiles ✅ DONE
+- [x] Optional MuJoCo 4.0.1 runtime via `tools/fetch_mujoco.sh`; default
+      `nga_strike` still builds with no external physics dependency
+- [x] Live local-player capsule physics (`physworld.c`): slide joints, gravity,
+      map-box collision, map-limit clamp, jump, grounded ray, teleport sync,
+      and a 0.55 m step assist for curbs/crates
+- [x] Ignore the first/warp-sized mouse delta so the camera no longer snaps on
+      launch or focus regain
+- [x] Cosmetic 8-slot ragdoll world (`ragdoll.c`) with hinge limits/damping;
+      `Ragdoll_Raycast` + `Ragdoll_ApplyImpulse` let bullets shove corpses
+- [x] Fixed ragdoll capsule draw thickness and matched the raycast transform to
+      `Ragdoll_Draw`
+- [x] 64-projectile pool replaces hitscan: per-weapon muzzle velocity, reduced
+      gravity, swept collisions vs walls/ground/enemies/peers/barrels/corpses,
+      muzzle-to-impact tracers and impact decals
+- [x] Damage/net ownership unchanged: impacts still resolve through the existing
+      `Net_SendDamageTo` / `Net_SendEnemyHit` / barrel-hit paths
+- [x] Added `test_physworld`, `test_projectiles` (stub + MuJoCo) and extended
+      `test_ragdoll`; `ninja check` and `ninja check-mj` pass
+- [x] Added `F12` screenshot capture (one `nga_shot_NNN.png` per press)
+- [x] Verified both builds launch; `nga_strike_mj` logs the live model with 92
+      Classic boxes and runs without physics errors
+
+## Phase 16: Presentation Overhaul (planned)
+- [ ] Rework the Classic map layout and random-city landmarks/cover
+- [ ] Rework the HUD and pause/settings menu layout
+- [ ] Procedural animation, graphics and weapon polish pass
+- [ ] Wire enemy capsules into live physics (model supports them; only local
+      player slot 0 is active today)
+- [ ] Replicate projectile visuals to remote peers (damage is already
+      authoritative; remote clients only see the shot event/muzzle flash)
+- [ ] Optional bullet penetration/ricochet and impact-normal effects
+
 ## Open Items
 - [ ] **G1: Enemies are pinned to the ground** — `enemy.c` forces y ≈ 0.9 every
       frame, so enemies can't stand on platforms/raised geometry (they clip it).

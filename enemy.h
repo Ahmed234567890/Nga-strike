@@ -33,7 +33,8 @@ void Enemy_UpdateAll(Enemy* enemies, int count, EnemyTarget* targets, int target
                      Audio* audio, float dt, DamageIndicator* dmgInds, int maxDmgInds,
                      float* damageFlashOut, float gameTime);
 void Enemy_DrawAll(const Enemy* enemies, int count, Vector3 playerPos,
-                   Vector3 camPos, Vector3 camFwd, float time, bool fakeBlobs);
+                   Vector3 camPos, Vector3 camFwd, float time, bool fakeBlobs,
+                   bool drawCorpses);
 void Enemy_AlertAll(Enemy* enemies, int count, Vector3 gunPos, float radius);
 
 HitZone Enemy_ClassifyHit(const Enemy* e, Vector3 hitPos, bool headRayHit, float headDist, float bodyDist);

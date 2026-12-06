@@ -4,6 +4,106 @@ Newest first. **Every meaningful change or event gets an entry here** — featur
 fixes, bugs found, tests, design decisions, regressions and process changes.
 Documentation rules live in [`AGENTS.md`](AGENTS.md).
 
+## 2026-12-06
+
+### Physics polish and test-harness fixes found during live smoke testing
+
+- Added a MuJoCo step assist. Slide-jointed capsules cannot climb the low
+  curbs and crates the kinematic controller walks over, so `phys_try_step`
+  probes for a flat ledge under the step-height limit, verifies headroom and
+  lifts the capsule. Tall walls fail the clear-ray check and still block.
+  `tests/test_physworld.c` now builds a curb and checks the capsule climbs it,
+  crosses it and drops back to the ground (`ninja check-mj` passes).
+- Fixed the camera snapping down on launch or when the window regained focus.
+  The first mouse delta after the cursor is grabbed, and any warp-sized delta,
+  is ignored (`Game.mousePrimed`); the flag resets when the menu releases the
+  cursor. This was found while taking live screenshots.
+- F12 now writes exactly one PNG. raylib's `TakeScreenshot` was also emitting a
+  default `screenshotNNN.png`, so the handler uses `LoadImageFromScreen` +
+  `ExportImage` directly. `.gitignore` covers both screenshot patterns.
+- Live-input note: injecting XTest events into the desktop session proved
+  unreliable because it competes with real keyboard focus (menu/fullscreen
+  toggles and phantom WASD/weapon keys). The test instance was stopped and
+  focus returned to the desktop; verification now relies on the headless
+  regression tests plus a real manual session. No gameplay input is injected
+  by the test suite.
+
+## 2026-12-05
+
+### Native MuJoCo character physics, shootable ragdolls and projectile ballistics
+
+#### Optional MuJoCo dependency
+
+- Added `tools/fetch_mujoco.sh`, pinned to MuJoCo 4.0.1 with per-architecture
+  SHA-256 checks. It populates `third_party/mujoco/` (ignored by git).
+- The default `nga_strike` build still compiles `ragdoll.c` and `physworld.c`
+  as no-op stubs and needs no MuJoCo. `ninja nga_strike_mj` links the real
+  library and enables ragdolls plus native character physics.
+- Documented the fetch/build path in `README.md`; no MuJoCo binaries or
+  `third_party/` content are committed.
+
+#### Live player physics (`physworld.c/h`)
+
+- Added a separate MuJoCo model for live characters: an upright capsule with
+  three slide joints (X/Y/Z), static map collision boxes and a ground plane.
+  The model uses `implicitfast`, a 2 ms timestep and gravity `-25` so the game
+  and MuJoCo share the same fall feel.
+- `Player_Update` now takes a `PhysWorld*`. With physics available, MuJoCo owns
+  acceleration, sliding, gravity, jump impulses and collision; the legacy
+  kinematic controller remains the dependency-free fallback.
+- Game-side teleports (spawn, respawn, net correction) are detected by a
+  position mismatch greater than 1.5 m and pushed into the physics model.
+  Map regeneration rebuilds the model while preserving slot counts.
+- Added `Player_Jump`, `jumpRequested`, grounded ray checks, map-limit clamping
+  and a fall-out-of-world reset. Only local player slot 0 is wired today; the
+  model already allocates enemy capsules for a later pass.
+- `Phys_RaycastPlayers` exposes the live capsule to projectile code.
+
+#### Shootable cosmetic ragdolls
+
+- Added an 8-slot MuJoCo ragdoll world with a 15-part body, hinge limits,
+  damping and cosmetic-only authority (no damage, score, hitbox or AI power).
+- Added `Ragdoll_Raycast` and `Ragdoll_ApplyImpulse`. Bullets can hit corpses,
+  spawn blood/decals and shove the nearest body part without changing gameplay
+  state.
+- Fixed two rendering/geometry mismatches found while wiring the raycast:
+  capsule limbs were drawn with zero thickness on one axis, and the raycast
+  frame did not use the same `RAG_Q_M` transform as `Ragdoll_Draw`. Ray hits
+  now line up with what is on screen.
+- Verified ragdolls still expire after 8 s, recycle slots, survive extreme
+  impulses and do not tunnel through the test map.
+
+#### Projectile ballistics
+
+- Replaced the instant hitscan resolve with a 64-projectile pool. Each bullet
+  keeps its own position, velocity, damage, range and weapon id; movement is
+  swept per frame so 560–900 m/s rounds cannot tunnel through thin geometry.
+- Bullets collide with map boxes, the ground plane, enemies, remote peers,
+  barrels and corpses. The old damage/zone/net code now runs at the moment of
+  impact, so host/client damage ownership is unchanged.
+- Added per-weapon muzzle velocity (pistol 320, AKR 560, sniper 900 m/s) and a
+  reduced bullet gravity of `-4` m/s². Full gravity made pistol shots at 90 m
+  drop almost 40 cm and fight the crosshair.
+- Bullets draw a short moving streak plus a tracer from the weapon muzzle on
+  impact/expiry. World and corpse hits leave decals; enemy hits keep the
+  existing blood, damage-number and hit-marker feedback.
+
+#### Diagnostics and tests
+
+- Added `F12` screenshot capture (`nga_shot_NNN.png`, ignored by git) because
+  desktop capture cannot see the game's fullscreen GL surface on this machine.
+- Added `tests/test_physworld.c` (stub + MuJoCo): model creation, settling,
+  wall collision, jump/landing, capsule raycast and rebuild.
+- Added `tests/test_projectiles.c` (stub + MuJoCo): body/head damage, wall
+  shielding, ground impact, range expiry and corpse impulse. It includes
+  `game.c` directly and runs without a window.
+- Extended `tests/test_ragdoll.c` with raycast/impulse coverage and a
+  shoot-the-corpse movement check.
+- `ninja check` and `ninja check-mj` pass. `nga_strike` and `nga_strike_mj`
+  both launch, initialize the selected physics path and run without errors
+  (`nga_strike_mj` logs `PHYS: live model loaded (1 players, 0 enemies, 92
+  boxes)` on Classic).
+
 ## 2026-10-25
 
 ### Layout verification, bot unstuck navigation, seed sharing and in-repo tests

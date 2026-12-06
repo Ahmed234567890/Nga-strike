@@ -5,6 +5,7 @@ void Player_Init(Player* p) {
     p->position = (Vector3){ 0, 0, 0 };
     p->velocity = (Vector3){ 0, 0, 0 };
     p->grounded = true;
+    p->jumpRequested = false;
     p->health = PLAYER_MAX_HEALTH;
     p->spawnProtect = 0.0f;
 }
@@ -12,8 +13,15 @@ void Player_Init(Player* p) {
 void Player_Respawn(Player* p) {
     p->position = (Vector3){ 0, 0, 0 };
     p->velocity = (Vector3){ 0, 0, 0 };
+    p->grounded = true;
+    p->jumpRequested = false;
     p->health = PLAYER_MAX_HEALTH;
     p->spawnProtect = 2.0f;
+}
+
+void Player_Jump(Player* p) {
+    if (!p->grounded) return;
+    p->jumpRequested = true;
 }
 
 bool Player_TakeDamage(Player* p, float dmg) {
@@ -48,7 +56,8 @@ void Player_DrawShadowBody(const Player* p, float yaw, float pitch) {
 
 void Player_Update(Player* p, const Box* boxes, int boxCount, float mapLimit, float yaw,
                    float dt, bool ads, bool sprintWant, bool inputEnabled,
-                   Vector2* bobOut, bool* movingOut, float* bobTime, float* speedOut) {
+                   Vector2* bobOut, bool* movingOut, float* bobTime, float* speedOut,
+                   PhysWorld* phys) {
     if (p->spawnProtect > 0.0f) p->spawnProtect -= dt;
 
     Vector3 flatForward = { sinf(yaw), 0.0f, cosf(yaw) };
@@ -70,98 +79,129 @@ void Player_Update(Player* p, const Box* boxes, int boxCount, float mapLimit, fl
     float maxSpeed = ads ? PLAYER_ADS_SPEED
                          : (sprinting ? PLAYER_SPRINT_SPEED : PLAYER_WALK_SPEED);
 
-    // acceleration model: exponential approach to target velocity. Grounded
-    // input reaches ~90% speed in ~0.3s; releasing coasts to a stop; in the
-    // air velocity is preserved (momentum) with only gentle steering.
-    Vector2 vel = { p->velocity.x, p->velocity.z };
-    if (p->grounded) {
-        float rate = hasInput ? 7.5f : 6.0f;
-        float f = 1.0f - expf(-rate * dt);
-        vel.x += (wish.x * maxSpeed - vel.x) * f;
-        vel.y += (wish.z * maxSpeed - vel.y) * f;
-    } else if (hasInput) {
-        float cur = sqrtf(vel.x*vel.x + vel.y*vel.y);
-        if (cur < PLAYER_WALK_SPEED * 0.9f) cur = PLAYER_WALK_SPEED * 0.9f;
-        float f = 1.0f - expf(-2.2f * dt);
-        vel.x += (wish.x * cur - vel.x) * f;
-        vel.y += (wish.z * cur - vel.y) * f;
-    }
-    p->velocity.x = vel.x;
-    p->velocity.z = vel.y;
-
-    Vector3 move = { p->velocity.x * dt, 0.0f, p->velocity.z * dt };
-
-    p->velocity.y += GRAVITY * dt;
-
-    Vector3 half = { PLAYER_RADIUS, PLAYER_EYE_HEIGHT * 0.5f, PLAYER_RADIUS };
-    Vector3 center = { p->position.x, p->position.y + half.y, p->position.z };
-
-    // X (with auto step-up on curbs/stairs)
-    float nx = center.x + move.x;
-    if (!World_MoveCollides((Vector3){ nx, center.y, center.z }, half, boxes, boxCount)) {
-        center.x = nx;
-    } else if (p->grounded && fabsf(move.x) > 1e-5f &&
-               !World_MoveCollides((Vector3){ nx, center.y + PLAYER_STEP_UP, center.z }, half, boxes, boxCount)) {
-        center.x = nx;
-        p->position.y += PLAYER_STEP_UP; // ground resolve snaps back down
-    } else {
-        p->velocity.x = 0;
-    }
-    // Z (with auto step-up)
-    float nz = center.z + move.z;
-    if (!World_MoveCollides((Vector3){ center.x, center.y, nz }, half, boxes, boxCount)) {
-        center.z = nz;
-    } else if (p->grounded && fabsf(move.z) > 1e-5f &&
-               !World_MoveCollides((Vector3){ center.x, center.y + PLAYER_STEP_UP, nz }, half, boxes, boxCount)) {
-        center.z = nz;
-        p->position.y += PLAYER_STEP_UP;
-    } else {
-        p->velocity.z = 0;
-    }
-    p->position.x = center.x;
-    p->position.z = center.z;
-
-    p->position.x = ClampF(p->position.x, -mapLimit, mapLimit);
-    p->position.z = ClampF(p->position.z, -mapLimit, mapLimit);
-
-    // Y (resolve highest ground, ceilings)
-    p->position.y += p->velocity.y * dt;
-    center.y = p->position.y + half.y;
-    center.x = p->position.x;
-    center.z = p->position.z;
-
-    p->grounded = false;
-    float bestTop = -1e9f;
-    float bestBottom = 1e9f;
-    bool hit = false;
-    for (int i = 0; i < boxCount; i++) {
-        if (AABBvsAABB(center, half, boxes[i].center, boxes[i].halfExtents)) {
-            hit = true;
-            float top = boxes[i].center.y + boxes[i].halfExtents.y;
-            float bot = boxes[i].center.y - boxes[i].halfExtents.y;
-            if (p->velocity.y <= 0.05f && top > bestTop) bestTop = top;
-            if (p->velocity.y > 0.05f && bot < bestBottom) bestBottom = bot;
+    if (phys) {
+        // MuJoCo owns movement and collision. The game may teleport the player
+        // (spawn/respawn/net correction); detect a large mismatch and sync.
+        Vector3 pf = { 0 }, pv = { 0 };
+        bool pg = false;
+        bool have = Phys_GetPlayer(phys, 0, &pf, &pv, &pg);
+        if (!have || Vector3Distance(pf, p->position) > 1.5f) {
+            Phys_TeleportPlayer(phys, 0, p->position, yaw);
+            p->velocity = (Vector3){ 0, 0, 0 };
+            p->grounded = false;
         }
-    }
-    if (hit) {
-        if (p->velocity.y <= 0.05f && bestTop > -1e8f) {
-            p->position.y = bestTop;
+        Phys_SetPlayerInput(phys, 0, wish, maxSpeed, sprinting,
+                            p->jumpRequested, inputEnabled);
+        Phys_Update(phys, dt);
+        if (Phys_GetPlayer(phys, 0, &pf, &pv, &pg)) {
+            p->position = pf;
+            p->velocity = pv;
+            p->grounded = pg;
+        }
+        p->jumpRequested = false;
+    } else {
+        // Legacy kinematic controller: acceleration model, AABB sweeps and
+        // auto step-up. Kept as the dependency-free fallback.
+        if (p->jumpRequested) {
+            if (p->grounded) {
+                p->velocity.y = JUMP_SPEED;
+                p->grounded = false;
+            }
+            p->jumpRequested = false;
+        }
+        // acceleration model: exponential approach to target velocity. Grounded
+        // input reaches ~90% speed in ~0.3s; releasing coasts to a stop; in the
+        // air velocity is preserved (momentum) with only gentle steering.
+        Vector2 vel = { p->velocity.x, p->velocity.z };
+        if (p->grounded) {
+            float rate = hasInput ? 7.5f : 6.0f;
+            float f = 1.0f - expf(-rate * dt);
+            vel.x += (wish.x * maxSpeed - vel.x) * f;
+            vel.y += (wish.z * maxSpeed - vel.y) * f;
+        } else if (hasInput) {
+            float cur = sqrtf(vel.x*vel.x + vel.y*vel.y);
+            if (cur < PLAYER_WALK_SPEED * 0.9f) cur = PLAYER_WALK_SPEED * 0.9f;
+            float f = 1.0f - expf(-2.2f * dt);
+            vel.x += (wish.x * cur - vel.x) * f;
+            vel.y += (wish.z * cur - vel.y) * f;
+        }
+        p->velocity.x = vel.x;
+        p->velocity.z = vel.y;
+
+        Vector3 move = { p->velocity.x * dt, 0.0f, p->velocity.z * dt };
+
+        p->velocity.y += GRAVITY * dt;
+
+        Vector3 half = { PLAYER_RADIUS, PLAYER_EYE_HEIGHT * 0.5f, PLAYER_RADIUS };
+        Vector3 center = { p->position.x, p->position.y + half.y, p->position.z };
+
+        // X (with auto step-up on curbs/stairs)
+        float nx = center.x + move.x;
+        if (!World_MoveCollides((Vector3){ nx, center.y, center.z }, half, boxes, boxCount)) {
+            center.x = nx;
+        } else if (p->grounded && fabsf(move.x) > 1e-5f &&
+                   !World_MoveCollides((Vector3){ nx, center.y + PLAYER_STEP_UP, center.z }, half, boxes, boxCount)) {
+            center.x = nx;
+            p->position.y += PLAYER_STEP_UP; // ground resolve snaps back down
+        } else {
+            p->velocity.x = 0;
+        }
+        // Z (with auto step-up)
+        float nz = center.z + move.z;
+        if (!World_MoveCollides((Vector3){ center.x, center.y, nz }, half, boxes, boxCount)) {
+            center.z = nz;
+        } else if (p->grounded && fabsf(move.z) > 1e-5f &&
+                   !World_MoveCollides((Vector3){ center.x, center.y + PLAYER_STEP_UP, nz }, half, boxes, boxCount)) {
+            center.z = nz;
+            p->position.y += PLAYER_STEP_UP;
+        } else {
+            p->velocity.z = 0;
+        }
+        p->position.x = center.x;
+        p->position.z = center.z;
+
+        p->position.x = ClampF(p->position.x, -mapLimit, mapLimit);
+        p->position.z = ClampF(p->position.z, -mapLimit, mapLimit);
+
+        // Y (resolve highest ground, ceilings)
+        p->position.y += p->velocity.y * dt;
+        center.y = p->position.y + half.y;
+        center.x = p->position.x;
+        center.z = p->position.z;
+
+        p->grounded = false;
+        float bestTop = -1e9f;
+        float bestBottom = 1e9f;
+        bool hit = false;
+        for (int i = 0; i < boxCount; i++) {
+            if (AABBvsAABB(center, half, boxes[i].center, boxes[i].halfExtents)) {
+                hit = true;
+                float top = boxes[i].center.y + boxes[i].halfExtents.y;
+                float bot = boxes[i].center.y - boxes[i].halfExtents.y;
+                if (p->velocity.y <= 0.05f && top > bestTop) bestTop = top;
+                if (p->velocity.y > 0.05f && bot < bestBottom) bestBottom = bot;
+            }
+        }
+        if (hit) {
+            if (p->velocity.y <= 0.05f && bestTop > -1e8f) {
+                p->position.y = bestTop;
+                p->velocity.y = 0;
+                p->grounded = true;
+            } else if (p->velocity.y > 0.05f && bestBottom < 1e8f) {
+                p->position.y = bestBottom - PLAYER_EYE_HEIGHT - 0.001f;
+                if (p->position.y < 0) p->position.y = 0;
+                p->velocity.y = 0;
+            }
+        }
+        if (p->position.y <= 0.0f) {
+            p->position.y = 0;
             p->velocity.y = 0;
             p->grounded = true;
-        } else if (p->velocity.y > 0.05f && bestBottom < 1e8f) {
-            p->position.y = bestBottom - PLAYER_EYE_HEIGHT - 0.001f;
-            if (p->position.y < 0) p->position.y = 0;
-            p->velocity.y = 0;
         }
-    }
-    if (p->position.y <= 0.0f) {
-        p->position.y = 0;
-        p->velocity.y = 0;
-        p->grounded = true;
-    }
-    // keep the eye out of ceilings after a step-up nudge
-    if (p->grounded && bestTop > -1e8f && p->position.y > bestTop + 0.01f) {
-        p->position.y = bestTop;
+        // keep the eye out of ceilings after a step-up nudge
+        if (p->grounded && bestTop > -1e8f && p->position.y > bestTop + 0.01f) {
+            p->position.y = bestTop;
+        }
     }
 
     float hSpeed = sqrtf(p->velocity.x * p->velocity.x + p->velocity.z * p->velocity.z);

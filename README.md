@@ -181,6 +181,7 @@ Running with no flags starts single-player, exactly as before.
 | `Esc` | Settings menu (single-player pauses the world; multiplayer keeps it running) |
 | `F6` | Toggle shadows |
 | `F11` | Toggle fullscreen |
+| `F12` | Save a screenshot as `nga_shot_NNN.png` |
 
 ## Building & Running
 
@@ -197,35 +198,65 @@ Running with no flags starts single-player, exactly as before.
 ### Build
 
 ```sh
-ninja                    # release build -> ./nga_strike
+ninja                    # release build -> ./nga_strike (no external physics)
 ninja nga_strike_debug   # -O0 -DDEBUG build with debug symbols
-ninja check              # build + run the four regression tests
+ninja check              # build + run the regression suite
 ./tests/run_tests.sh     # run already-built tests directly
 ninja clean              # remove built binaries and test artifacts
 ```
 
+Optional native physics build (live player collision + shootable ragdolls):
+
+```sh
+./tools/fetch_mujoco.sh  # downloads pinned MuJoCo 4.0.1 into third_party/
+ninja nga_strike_mj      # -> ./nga_strike_mj
+ninja check-mj           # MuJoCo ragdoll/physics/projectile tests
+```
+
 `ninja check` builds `tests/test_world`, `tests/test_sites`,
-`tests/test_settings` and `tests/test_enemy_nav`, then runs them through
+`tests/test_settings`, `tests/test_enemy_nav`, `tests/test_ragdoll`,
+`tests/test_physworld` and `tests/test_projectiles`, then runs them through
 `tests/run_tests.sh`. The suite covers deterministic cities and fixed layout
-hashes, site coverage, settings parsing/sanitising, and the bot stuck/A*
-fallback. Delete `tests/.check.ok` (or run `ninja -t clean`) to force a rerun.
+hashes, site coverage, settings parsing/sanitising, bot stuck/A* fallback,
+ragdoll lifetime, character physics and the projectile damage pipeline.
+`check-mj` repeats the physics-aware tests against the real MuJoCo library.
+Delete `tests/.check.ok` / `tests/.check_mj.ok` (or run `ninja -t clean`) to
+force a rerun.
 
 Or without ninja:
 
 ```sh
 cc -Wall -Wextra -g -O2 -std=c99 -I. \
    main.c game.c player.c weapon.c enemy.c pickup.c audio.c world.c ui.c \
-   fx.c damage_fx.c shadows.c settings.c net.c upnp.c \
+   fx.c damage_fx.c shadows.c settings.c net.c upnp.c ragdoll.c physworld.c \
    -o nga_strike -lraylib -lm -lminiupnpc
 ```
 
 ### Run
 
 ```sh
-./nga_strike
+./nga_strike       # dependency-free build: kinematic player, no ragdolls
+./nga_strike_mj    # native MuJoCo player physics + shootable ragdolls
 ```
 
 Run it **from the project directory**: sound files and `nga.cfg` are loaded relative to the working directory (sounds are searched in the project folder and in `./assets/`).
+
+### Physics and ragdolls
+
+- `nga_strike_mj` drives the local player through a MuJoCo capsule (slide
+  joints, gravity, wall/curb collision, jumping). Low ledges up to 0.55 m are
+  stepped onto automatically; taller walls still block. Spawn/respawn/network
+  corrections are synced into the model automatically.
+- Killed enemies and the local player spawn cosmetic ragdolls that persist for
+  8 seconds and recycle a fixed slot pool. Ragdolls have no gameplay authority:
+  they never deal damage, block bullets or affect score.
+- Bullets are simulated projectiles, not hitscan. They travel at per-weapon
+  speeds, arc slightly, and can hit walls, the ground, enemies, remote players,
+  barrels and corpses. Corpse hits shove the body and leave blood; they do not
+  create damage or score.
+- The default `nga_strike` build keeps the original kinematic controller and
+  compiles all physics calls as stubs, so it still builds and runs with only
+  raylib + miniupnpc.
 
 ## Settings
 
@@ -261,7 +292,9 @@ and client sync run normally.
 | --- | --- |
 | `main.c` | Entry point, CLI flags, window loop |
 | `game.c` / `game.h` | Game state, update/draw orchestration, scoring, net event handling |
-| `player.c` / `player.h` | Player movement, collision, respawn |
+| `player.c` / `player.h` | Player movement, collision, respawn; MuJoCo and kinematic paths |
+| `physworld.c` / `physworld.h` | Live MuJoCo character model, input, fixed-step update, raycasts (stubs in the default build) |
+| `ragdoll.c` / `ragdoll.h` | Cosmetic MuJoCo death bodies, shootable raycast/impulse (stubs in the default build) |
 | `weapon.c` / `weapon.h` | Weapon definitions, shooting, viewmodel animation |
 | `enemy.c` / `enemy.h` | Enemy AI, hitboxes, rendering |
 | `pickup.c` / `pickup.h` | Health / ammo pickups |
@@ -272,7 +305,8 @@ and client sync run normally.
 | `ui.c` / `ui.h` | HUD, pause/settings menu, multiplayer overlay |
 | `settings.c` / `settings.h` | Persistent settings (`nga.cfg`) |
 | `net.c` / `net.h` | LAN multiplayer (UDP, host-authoritative) |
-| `tests/` | In-repo regression tests (`ninja check`) |
+| `tools/fetch_mujoco.sh` | Pinned MuJoCo download for the optional physics build |
+| `tests/` | In-repo regression tests (`ninja check` / `ninja check-mj`) |
 | `common.h` | Shared constants and structs |
 
 ## Notes
