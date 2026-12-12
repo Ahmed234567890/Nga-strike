@@ -4,6 +4,64 @@ Newest first. **Every meaningful change or event gets an entry here** — featur
 fixes, bugs found, tests, design decisions, regressions and process changes.
 Documentation rules live in [`AGENTS.md`](AGENTS.md).
 
+## 2026-12-12
+
+### Detailed weapon viewmodels, articulated hands and first-person animation
+
+- Rebuilt all three first-person weapons in `weapon.c` from single blocks into
+  layered procedural models:
+  - **Pistol** — frame, stepped grip with checkering, reciprocating slide with
+    serrations/ejection port, sights, hammer, trigger and guard, trigger pull,
+    magazine/baseplate, brass ejection and a layered muzzle flash.
+  - **AKR** — receiver and top cover, wooden stock/comb, pistol grip, curved
+    magazine with ribs, trigger group, gas tube, wooden handguards, front sight
+    ears and protected post, charging handle/bolt carrier, slant brake, and a
+    cycling bolt plus brass after each shot.
+  - **Sniper** — full stock with cheek riser and recoil pad, receiver/rail,
+    detachable box magazine, long barrel with brake, folded bipod, scope with
+    bells/rings/turrets/lens and a cycling bolt handle after each shot.
+- Added blocky articulated hands (`HandSpec`): palm, four two-segment wrapped
+  fingers with nails, two-segment thumb, bare wrist, rolled cuff and sleeve.
+  Both hands are posed per weapon instead of being single cubes.
+- Established a single sight-line convention: every gun is modelled with its
+  rear sight notch / scope optical axis on local `(x=0, y=0)`. Hip and ADS
+  anchors live in `Weapon_DrawViewmodel`; ADS places that local origin on the
+  camera axis, so the crosshair is the true point of aim. The sniper scope is
+  modelled on the same axis.
+- Added per-weapon hip/ADS anchors and animation pivots around the grip:
+  breathing, strafing roll, sprint low-ready, reload lift/roll, magazine-seat
+  jolt, recoil kick and a switch raise driven by a new `switchT` argument.
+- Reloads now represent the magazine: the old mag drops out, the support hand
+  travels to the belt, returns with a fresh mag and seats it; the rifle/sniper
+  also cycle the bolt/charging handle and the pistol racks the slide. The
+  sniper's right hand leaves the grip to work the bolt. Firing drives the
+  pistol slide and the AKR bolt.
+- Fixed the ADS sight picture. The AKR's cheek comb sat above the sight line
+  and its buttpad was 18 cm tall, so ADS filled the screen with a black block;
+  the AKR/Sniper stock sections were lowered, slimmed and given dark-wood
+  recoil pads. The AKR stock is skipped at full ADS (the eye is level with the
+  receiver, so the stock would otherwise clip into the view).
+- Fixed the reload hand disappearing. The old reload pose dipped the gun and
+  sent the support hand 0.5–1.0 m below the sight line, entirely off-screen at
+  the hip anchor. The reload pose now lifts the gun 0.22 m toward the chest,
+  rolls the mag well into view and shortens the hand's downstroke.
+- Gave the viewmodel a fixed 62° FOV instead of matching the world ADS FOV.
+  Matching 70° → 48° for the AKR magnified the stock into the camera; keeping
+  the weapon projection fixed makes ADS a world zoom without ballooning the
+  gun, and lets the sights stay on the crosshair.
+- Sprint now swings the muzzle outboard by 26°, so the low-ready shows the
+  rifle in profile instead of pointing its buttpad at the camera.
+- Verification: `ninja`, `ninja nga_strike_mj`, `ninja check` and
+  `ninja check-mj` all pass. Live Xephyr screenshots (`--no-ai --world classic`,
+  F12) covered pistol/AKR/sniper hip, pistol/AKR ADS, scoped sniper, AKR
+  sprint, and all three mid-reload poses. Follow-up fixes from those shots:
+  AKR ADS stock occlusion, oversized buttpads, off-screen reload hand, and the
+  sprint buttpad wall. Note: simulated top-row keys need raw X keycodes (10,
+  11, 12) under Xephyr — `XKeysymToKeycode` returns keypad codes for the
+  keysyms; XTest relative mouse motion still cannot turn the camera. Testing a
+  reload requires firing first, because pressing `R` with a full magazine is
+  ignored.
+
 ## 2026-12-06
 
 ### Lighting v4: map-scale sun shadows, sky sun and atmosphere

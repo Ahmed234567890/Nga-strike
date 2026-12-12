@@ -6,15 +6,15 @@ Play solo against AI enemies, or jump into a LAN match with up to 4 players — 
 
 ## Features
 
-- **3 weapons** — semi-auto Pistol, automatic AKR, and a hard-hitting scoped Sniper, each with its own damage, spread, recoil, ADS behavior and reloads.
+- **3 weapons** — semi-auto Pistol, automatic AKR, and a hard-hitting scoped Sniper, each with its own damage, spread, recoil, ADS behavior, detailed first-person model and reload.
 - **Deterministic city maps** — a classic arena plus seeded **100×100** and **256×256** road-grid cities with blocks, sidewalks, lane markings, eight site archetypes, safe spawns, reachable loot and a playable fallback layout.
 - **Verified, shareable layouts** — every random city has a numeric seed and a 64-bit layout hash. Copy the seed from the menu or launch with `--world` / `--seed`; hosts send the hash so clients can verify they rebuilt the same city.
 - **Enemy AI with personality** — patrol / chase / strafe / cover / flee behavior, three combat roles (assault, marksman, rusher), elite variants, melee charges with a visible wind-up, and helmets you can shoot off. Each role carries a distinct rifle, SMG or marksman sniper with its own range, cadence, sound and visible magazine reload. Bots steer and wall-follow around cover, and request a coarse A* path when local steering gets stuck.
 - **Proper hit zones** — head, torso, leg, and helmet hitboxes with damage numbers, hitmarkers, and headshot streak bonuses.
 - **Explosive barrels** — shoot them to clear a room. They hurt you too.
 - **Pickups** — health and ammo crates that respawn on a timer. Random cities scatter them through sites and around the road network, and generation checks that every one is reachable.
-- **Movement** — sprint, jump, aim-down-sights with per-weapon FOV and sensitivity, and a spawn shield after respawning.
-- **Rendering** — dynamic shadow maps (off / low / high / ultra) that follow the player across 256 m maps, with slope-scaled bias, contact AO, colored point lights and specular pools, height/distance fog, particles, tracers, bullet decals and animated first-person viewmodels. The sky sun and its glow track the shadow light, so the visible sun always matches the shadows. Bots outside the view frustum are culled and distant bots use a cheaper model; random-map sun shadows use a lightweight caster pass while Classic keeps the full lit-shadow pass.
+- **Movement** — sprint, jump, aim-down-sights with per-weapon world FOV and sensitivity, and a spawn shield after respawning. The first-person gun keeps its own fixed FOV, so the ADS world zoom does not balloon the model.
+- **Rendering** — dynamic shadow maps (off / low / high / ultra) that follow the player across 256 m maps, with slope-scaled bias, contact AO, colored point lights and specular pools, height/distance fog, particles, tracers, bullet decals and fully modelled first-person viewmodels with articulated hands, slide/bolt/reload/switch animation. The sky sun and its glow track the shadow light, so the visible sun always matches the shadows. Bots outside the view frustum are culled and distant bots use a cheaper model; random-map sun shadows use a lightweight caster pass while Classic keeps the full lit-shadow pass.
 - **HUD** — health, kills, score, timer, reload/ammo display, hitmarkers, headshot banners, and directional damage indicators.
 
 ## Maps
@@ -94,9 +94,9 @@ cosmetic:
 Bots lose accuracy with distance, lead strafing players, get
 more accurate while they keep a target in view, and lose accuracy when moving,
 airborne, flinching or suppressed. Every gun has a distinct sound. Reloading
-is visible: the weapon tilts down, the magazine drops out and is reinserted,
-then the gun comes back up; the same phases are sent to clients. Snipers do not
-use suppression fire.
+is visible: the weapon lifts and rolls toward the chest, the magazine drops out,
+the support hand returns with a fresh one and seats it, then the gun comes back
+down; the same phases are sent to clients. Snipers do not use suppression fire.
 
 Bots move with local steering and wall-following first. If a bot makes almost
 no progress for 1.25 seconds it logs `AI STUCK`, requests a smoothed path from
@@ -258,6 +258,28 @@ Run it **from the project directory**: sound files and `nga.cfg` are loaded rela
   compiles all physics calls as stubs, so it still builds and runs with only
   raylib + miniupnpc.
 
+### Weapon viewmodels
+
+- All three guns are layered procedural models: the pistol has a reciprocating
+  slide and stepped checkered grip; the AKR has wooden furniture, a curved
+  magazine, gas system, charging handle and protected iron sights; the sniper
+  has a full stock, box magazine, folded bipod and a scope with bells, rings
+  and turrets. Both hands are blocky articulated palms with four two-segment
+  fingers, thumbs, bare wrists, cuffs and sleeves.
+- Every model is authored with its sight line on local `(0, 0)`: the rear sight
+  notch / scope optical axis sits exactly on the camera axis when aiming, so
+  the crosshair is the real point of aim. The sniper swaps to its 2D scope
+  overlay at full ADS.
+- The viewmodel uses a fixed 62° FOV. The world ADS zoom (55° pistol, 48° AKR)
+  changes the scene only; the gun keeps a stable size and does not balloon into
+  the camera. The AKR stock is skipped at full ADS, where the eye is level with
+  the receiver.
+- Idle breathing, strafe roll, sprint low-ready, recoil, magazine-seat jolt and
+  weapon-switch raise pivot around the grip. Firing cycles the pistol slide and
+  AKR bolt; the sniper cycles its bolt after each shot. Reloads lift the gun
+  into view and animate the magazine, support hand, slide/charging handle and
+  the sniper's bolt hand.
+
 ### Lighting and shadows
 
 - The sun is a fixed south-west three-quarter key light. Its shadow volume
@@ -284,7 +306,7 @@ Settings are stored in `nga.cfg` next to the game and saved whenever you change 
 | Fullscreen | on / off |
 | VSYNC | on / off (uncapped when off) |
 | Shadows | off / low / high / ultra |
-| Field of View | 50–110 |
+| Field of View | 50–110 (world FOV; the viewmodel keeps a fixed 62°) |
 | Sensitivity | 0.0005–0.02 |
 | Volume | 0–1 |
 | Point Lights | on / off |

@@ -222,10 +222,35 @@
       live Classic shadows-on/off screenshots show sidewalk, tree, barrel and
       building shadows while the lit shading survives shadows-off
 
+## Weapon Viewmodel & Animation Pass ✅ DONE
+- [x] Rebuilt pistol/AKR/sniper viewmodels from blocks into layered procedural
+      models with slides, magazines, wooden furniture, gas systems, bolts,
+      scopes, bipods and muzzle effects
+- [x] Replaced single-cube hands with articulated palms, two-segment fingers,
+      thumbs, bare wrists, cuffs and sleeves
+- [x] Sight-line convention: rear notch/scope axis on local `(0,0)`; ADS anchors
+      put that origin on the camera axis so the crosshair is the point of aim
+- [x] Per-weapon hip/ADS anchors and grip-pivot animation: breathing, strafe
+      roll, recoil, magazine-seat jolt, sprint carry and switch raise
+- [x] Reload animation lifts the gun into view and shows magazine removal,
+      insertion, slide/charging-handle rack and the sniper bolt hand
+- [x] Fixed 62° viewmodel FOV; world ADS zoom no longer balloons the gun. AKR
+      stock culled at full ADS; AKR/sniper buttpads slimmed; sprint swings the
+      muzzle outboard so the gun reads in profile
+- [x] Verified `ninja`, `ninja nga_strike_mj`, `ninja check`, `ninja check-mj`
+      and live Xephyr F12 screenshots of hip, ADS, scoped, reload and sprint
+      poses
+- [ ] Minor polish: in AKR ADS the support forearm crosses the lower-left of
+      the view because the handguard/hand sits directly behind the receiver;
+      consider an ADS-only outward hand/forearm offset
+- [ ] Pistol slide and AKR bolt kick are 75–100 ms, too short to catch reliably
+      in the 4–5 FPS Xephyr screenshot session; reviewed in code, not captured
+
 ## Phase 16: Presentation Overhaul (planned)
 - [ ] Rework the Classic map layout and random-city landmarks/cover
 - [ ] Rework the HUD and pause/settings menu layout
-- [ ] Procedural animation, graphics and weapon polish pass
+- [x] Weapon viewmodel and first-person animation pass (see above)
+- [ ] Remaining procedural animation, graphics and weapon polish
 - [ ] Wire enemy capsules into live physics (model supports them; only local
       player slot 0 is active today)
 - [ ] Replicate projectile visuals to remote peers (damage is already

@@ -1646,8 +1646,9 @@ void Game_Draw(Game* g) {
     }
     EndMode3D();
 
-    // match viewmodel FOV to main camera (fixes weapon size pop when ADS/scope)
-    g->viewCam.fovy = g->camera.fovy;
+    // Viewmodel keeps a fixed FOV. Letting it follow the world ADS zoom
+    // (down to 48 degrees for the AKR) magnifies the stock into the camera.
+    g->viewCam.fovy = 62.0f;
     if (!scoped) {
         float spreadPx = 6.0f + (w->spreadHip * 900.0f) * (1.0f - g->adsBlend) + (g->moving ? 6.0f : 0.0f);
         UI_DrawCrosshair(spreadPx, g->adsActive, false);
@@ -1672,8 +1673,10 @@ void Game_Draw(Game* g) {
             // shotAge drives per-shot viewmodel animation (sniper bolt cycle)
             float shotAge = (g->fireCd > 0.0f) ? (w->fireRate - g->fireCd) : 999.0f;
             if (shotAge < 0.0f) shotAge = 999.0f;
+            float switchT = ClampF(g->switchTimer / 0.35f, 0.0f, 1.0f);
             Weapon_DrawViewmodel(g->curWeapon, voff, g->muzzleTimer, reloadT,
-                                 g->adsBlend, g->gameTime, g->sprintBlend, moveRoll, shotAge);
+                                 g->adsBlend, g->gameTime, g->sprintBlend, moveRoll,
+                                 shotAge, switchT);
             EndMode3D();
             EndTextureMode();
             rlSetClipPlanes(0.08, 400.0);
