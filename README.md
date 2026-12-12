@@ -7,7 +7,7 @@ Play solo against AI enemies, or jump into a LAN match with up to 4 players — 
 ## Features
 
 - **3 weapons** — semi-auto Pistol, automatic AKR, and a hard-hitting scoped Sniper, each with its own damage, spread, recoil, ADS behavior, detailed first-person model and reload.
-- **Deterministic city maps** — a classic arena plus seeded **100×100** and **256×256** road-grid cities with blocks, sidewalks, lane markings, eight site archetypes, safe spawns, reachable loot and a playable fallback layout.
+- **Deterministic city maps** — a reworked classic arena with a central signal tower, mirrored hangars, container yards and lane cover, plus seeded **100×100** and **256×256** road-grid cities with blocks, sidewalks, lane markings, eight site archetypes, safe spawns, reachable loot and a playable fallback layout.
 - **Verified, shareable layouts** — every random city has a numeric seed and a 64-bit layout hash. Copy the seed from the menu or launch with `--world` / `--seed`; hosts send the hash so clients can verify they rebuilt the same city.
 - **Enemy AI with personality** — patrol / chase / strafe / cover / flee behavior, three combat roles (assault, marksman, rusher), elite variants, melee charges with a visible wind-up, and helmets you can shoot off. Each role carries a distinct rifle, SMG or marksman sniper with its own range, cadence, sound and visible magazine reload. Bots steer and wall-follow around cover, and request a coarse A* path when local steering gets stuck.
 - **Proper hit zones** — head, torso, leg, and helmet hitboxes with damage numbers, hitmarkers, and headshot streak bonuses.
@@ -58,6 +58,16 @@ differs from the live map and does not touch `nga.cfg` or the current city until
 launch restores the active map. **`COPY MAP SEED`** copies the live random map's
 numeric seed to the clipboard (Classic has no seed), and the seed can be shared
 with the startup overrides below.
+
+### Classic arena
+
+Classic is a fixed 100 m point-symmetric arena. Four edge spawns face a central
+signal tower with a glass observation deck and a pulsing beacon. Wooden hangars
+at north-west and south-east open toward the centre, while container yards,
+crates and dumpsters fill the other two corners. Staggered concrete barriers
+break the four centre lanes, and sandbag corners around the tower give close
+cover. Spawn gates leave the centre line open while flanking cover protects each
+spawn. The layout is fixed, so its hash ignores the random seed.
 
 ### Sharing a map seed
 

@@ -232,11 +232,11 @@ static void TestClassic(void) {
     World_Generate(&a, WORLD_CLASSIC, 0);
     World_Generate(&b, WORLD_CLASSIC, 12345);
     uint64_t hash = World_LayoutHash(&a);
-    CHECK(hash == 0xb15336a866fa6517ULL,
+    CHECK(hash == 0x365ac7cc080d5da9ULL,
           "classic layout hash changed: %016llx", (unsigned long long)hash);
     CHECK(World_LayoutHash(&b) == hash,
           "classic layout must ignore the random seed");
-    CHECK(a.boxCount == 92, "classic boxCount %d", a.boxCount);
+    CHECK(a.boxCount == 69, "classic boxCount %d", a.boxCount);
     CHECK(a.pickupCount == 8, "classic pickupCount %d", a.pickupCount);
     CHECK(a.navReady && a.navCell > 0.0f, "classic nav grid not built");
     CHECK(a.seed == 0, "classic seed should stay 0");

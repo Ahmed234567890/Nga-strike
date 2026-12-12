@@ -247,7 +247,10 @@
       in the 4–5 FPS Xephyr screenshot session; reviewed in code, not captured
 
 ## Phase 16: Presentation Overhaul (planned)
-- [ ] Rework the Classic map layout and random-city landmarks/cover
+- [x] Rework the Classic map layout: central signal tower, mirrored NW/SE
+      hangars, mirrored NE/SW container yards, staggered lane cover, open spawn
+      gates and updated nav/loot/spawn metadata
+- [ ] Random-city landmarks and cover pass
 - [ ] Rework the HUD and pause/settings menu layout
 - [x] Weapon viewmodel and first-person animation pass (see above)
 - [ ] Remaining procedural animation, graphics and weapon polish

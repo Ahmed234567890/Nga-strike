@@ -6,6 +6,36 @@ Documentation rules live in [`AGENTS.md`](AGENTS.md).
 
 ## 2026-12-12
 
+### Classic arena rework
+
+- Replaced the old ad-hoc Classic layout with a fixed, point-symmetric 100 m
+  arena. Four edge spawns face a central signal tower: a 3.2 m concrete column,
+  a 4.6 m glass observation deck with a railing, a mast and a pulsing red
+  beacon. Two wooden hangars (north-west and south-east) open toward the centre
+  through 4 m doors and have shaded interiors with crate stacks. The other two
+  corners are container yards with an L of blue/red shipping containers,
+  stacked crates, dumpsters and low barriers.
+- Broke up the four centre lanes with staggered concrete cover, added sandbag
+  corners around the tower, and replaced the single block in front of each
+  spawn with two flanking barriers so the spawn view runs straight to the
+  tower instead of into a blank wall.
+- Kept four player spawns, six enemy spawns, six barrels, eight pickups, four
+  street lamps and two wall floods, all re-placed for symmetry and reachability.
+  The new layout hash is `365ac7cc080d5da9` with 69 boxes (was
+  `b15336a866fa6517` / 92 boxes); `tests/test_world.c` was updated and still
+  verifies seed independence, the fixed hash, nav construction and the
+  spawn→`(20, -20)` path.
+- Dropped the old south outpost, raised platform, stairs and railings; the
+  platform's elevated pickup was the only loot that required a jump. The tower
+  deck is presentation only and has no loot.
+- Extended the box window decorator to walls that run along Z as well as X, so
+  the hangars' side facades (and long city walls) get lit panes on the face
+  they present to the street instead of a blank wall.
+- Verified with `ninja`, `ninja tests/test_world` and live Xephyr captures from
+  the north spawn and roughly 18 m forward (`--no-ai --world classic`, F12).
+  The tower, hangars, lamps and lane barriers all render in place with no
+  missing or floating geometry.
+
 ### Detailed weapon viewmodels, articulated hands and first-person animation
 
 - Rebuilt all three first-person weapons in `weapon.c` from single blocks into

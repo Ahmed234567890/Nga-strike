@@ -38,159 +38,134 @@ static void World_Classic(WorldMap* map) {
     Color colWoodDark  = (Color){  70,  40,  22, 255 };
     Color colWoodCrate = (Color){ 120,  80,  50, 255 };
     Color colPillar    = (Color){ 110, 100,  90, 255 };
-    Color colPlatform  = (Color){ 100,  95,  85, 255 };
-    Color colStair     = (Color){  90,  85,  75, 255 };
     Color colRailing   = (Color){  60,  58,  54, 255 };
 
     Box b[] = {
+        // --- arena boundary ---
         { {   0, 3, -50 }, { 50, 3, 0.5 }, colConcrete },
         { {   0, 3,  50 }, { 50, 3, 0.5 }, colConcrete },
         { {  50, 3,   0 }, { 0.5, 3, 50 }, colConcrete },
         { { -50, 3,   0 }, { 0.5, 3, 50 }, colConcrete },
 
-        { { -29, 2.5, -19 }, { 2.0, 2.5, 0.3 }, colWood },
-        { { -21, 2.5, -19 }, { 2.0, 2.5, 0.3 }, colWood },
-        { { -25,    0.75, -31 }, { 6.0,  0.75, 0.3 }, colWood },
-        { { -25,    4.0,  -31 }, { 6.0,  1.0,  0.3 }, colWood },
-        { { -29.75, 2.25, -31 }, { 1.25, 0.75, 0.3 }, colWood },
-        { { -25,    2.25, -31 }, { 2.0,  0.75, 0.3 }, colWood },
-        { { -20.25, 2.25, -31 }, { 1.25, 0.75, 0.3 }, colWood },
-        { { -31, 0.75, -25 }, { 0.3, 0.75, 6.0 }, colWood },
-        { { -31, 4.0,  -25 }, { 0.3, 1.0,  6.0 }, colWood },
-        { { -31, 2.25, -30.5 }, { 0.3, 0.75, 0.5 }, colWood },
-        { { -31, 2.25, -25   }, { 0.3, 0.75, 3.0 }, colWood },
-        { { -31, 2.25, -19.5 }, { 0.3, 0.75, 0.5 }, colWood },
-        { { -19, 0.75, -25 }, { 0.3, 0.75, 6.0 }, colWood },
-        { { -19, 4.0,  -25 }, { 0.3, 1.0,  6.0 }, colWood },
-        { { -19, 2.25, -30.5 }, { 0.3, 0.75, 0.5 }, colWood },
-        { { -19, 2.25, -25   }, { 0.3, 0.75, 3.0 }, colWood },
-        { { -19, 2.25, -19.5 }, { 0.3, 0.75, 0.5 }, colWood },
-        { { -25, 5.3, -25 }, { 6.5, 0.3, 6.5 }, colWoodDark },
+        // --- central signal tower: column, observation deck, mast ---
+        { { 0, 3.10, 0 }, { 1.60, 3.10, 1.60 }, colPillar },
+        { { 0, 6.35, 0 }, { 2.30, 0.15, 2.30 }, colConcrete2 },
+        { { 0, 8.20, 0 }, { 0.22, 1.70, 0.22 }, colRailing },
+        { { -3.0, 0.45, -3.0 }, { 0.70, 0.45, 0.70 }, (Color){ 122, 110, 82, 255 } },
+        { {  3.0, 0.45, -3.0 }, { 0.70, 0.45, 0.70 }, (Color){ 122, 110, 82, 255 } },
+        { {  3.0, 0.45,  3.0 }, { 0.70, 0.45, 0.70 }, (Color){ 122, 110, 82, 255 } },
+        { { -3.0, 0.45,  3.0 }, { 0.70, 0.45, 0.70 }, (Color){ 122, 110, 82, 255 } },
 
-        { {  22, 2.5, 20 }, { 1.5, 2.5, 0.3 }, colWood },
-        { {  28, 2.5, 20 }, { 1.5, 2.5, 0.3 }, colWood },
-        { {  25, 0.75, 30 }, { 5.0, 0.75, 0.3 }, colWood },
-        { {  25, 4.0,  30 }, { 5.0, 1.0,  0.3 }, colWood },
-        { {  22, 2.25, 30 }, { 2.0, 0.75, 0.3 }, colWood },
-        { {  28, 2.25, 30 }, { 2.0, 0.75, 0.3 }, colWood },
-        { {  20, 0.75, 25 }, { 0.3, 0.75, 5.0 }, colWood },
-        { {  20, 4.0,  25 }, { 0.3, 1.0,  5.0 }, colWood },
-        { {  20, 2.25, 22 }, { 0.3, 0.75, 2.0 }, colWood },
-        { {  20, 2.25, 28 }, { 0.3, 0.75, 2.0 }, colWood },
-        { {  30, 0.75, 25 }, { 0.3, 0.75, 5.0 }, colWood },
-        { {  30, 4.0,  25 }, { 0.3, 1.0,  5.0 }, colWood },
-        { {  30, 2.25, 22 }, { 0.3, 0.75, 2.0 }, colWood },
-        { {  30, 2.25, 28 }, { 0.3, 0.75, 2.0 }, colWood },
-        { {  25, 5.3, 25 }, { 5.5, 0.3, 5.5 }, colWoodDark },
+        // --- north-west hangar: doors open toward the centre ---
+        { { -27.0, 1.90, -33.0 }, { 6.50, 1.90, 0.30 }, colWood },
+        { { -33.5, 1.90, -27.5 }, { 0.30, 1.90, 5.80 }, colWood },
+        { { -31.25, 1.90, -22.0 }, { 2.25, 1.90, 0.30 }, colWood },
+        { { -22.75, 1.90, -22.0 }, { 2.25, 1.90, 0.30 }, colWood },
+        { { -20.5, 1.90, -31.25 }, { 0.30, 1.90, 2.25 }, colWood },
+        { { -20.5, 1.90, -22.75 }, { 0.30, 1.90, 2.25 }, colWood },
+        { { -27.0, 3.95, -27.5 }, { 7.00, 0.15, 6.50 }, colWoodDark },
+        { { -30.5, 0.75, -30.5 }, { 0.75, 0.75, 0.75 }, colWoodCrate },
+        { { -30.5, 2.25, -30.5 }, { 0.75, 0.75, 0.75 }, colWoodCrate },
+        { { -23.0, 0.75, -30.5 }, { 0.75, 0.75, 0.75 }, colWoodCrate },
 
-        { { -30, 2.0, 22 }, { 3.0, 2.0, 0.3 }, colWood },
-        { { -30, 2.0, 28 }, { 3.0, 2.0, 3.0 - 2.7 }, colWood },
-        { { -33, 2.0, 25 }, { 0.3, 2.0, 3.0 }, colWood },
-        { { -27, 2.0, 25 }, { 0.3, 2.0, 3.0 }, colWood },
-        { { -30, 4.3, 25 }, { 3.5, 0.3, 3.5 }, colWoodDark },
+        // --- south-east hangar: mirror of the north-west ---
+        { { 27.0, 1.90, 33.0 }, { 6.50, 1.90, 0.30 }, colWood },
+        { { 33.5, 1.90, 27.5 }, { 0.30, 1.90, 5.80 }, colWood },
+        { { 31.25, 1.90, 22.0 }, { 2.25, 1.90, 0.30 }, colWood },
+        { { 22.75, 1.90, 22.0 }, { 2.25, 1.90, 0.30 }, colWood },
+        { { 20.5, 1.90, 31.25 }, { 0.30, 1.90, 2.25 }, colWood },
+        { { 20.5, 1.90, 22.75 }, { 0.30, 1.90, 2.25 }, colWood },
+        { { 27.0, 3.95, 27.5 }, { 7.00, 0.15, 6.50 }, colWoodDark },
+        { { 30.5, 0.75, 30.5 }, { 0.75, 0.75, 0.75 }, colWoodCrate },
+        { { 30.5, 2.25, 30.5 }, { 0.75, 0.75, 0.75 }, colWoodCrate },
+        { { 23.0, 0.75, 30.5 }, { 0.75, 0.75, 0.75 }, colWoodCrate },
 
-        { { 36.5, 2.85, 25 }, { 4.5, 0.15, 4.0 }, colPlatform },
-        { { 36.5, 3.3, 21 }, { 4.5, 0.3, 0.1 }, colRailing },
-        { { 36.5, 3.3, 29 }, { 4.5, 0.3, 0.1 }, colRailing },
-        { {  41,  3.3, 25 }, { 0.1, 0.3, 4.0 }, colRailing },
-        { { 29.5, 0.25, 25 }, { 0.5, 0.25, 2.5 }, colStair },
-        { { 30.0, 0.75, 25 }, { 0.5, 0.25, 2.5 }, colStair },
-        { { 30.5, 1.25, 25 }, { 0.5, 0.25, 2.5 }, colStair },
-        { { 31.0, 1.75, 25 }, { 0.5, 0.25, 2.5 }, colStair },
-        { { 31.5, 2.25, 25 }, { 0.5, 0.25, 2.5 }, colStair },
-        { { 32.0, 2.75, 25 }, { 1.0, 0.25, 2.5 }, colStair },
+        // --- north-east container yard: two containers in an L ---
+        { { 26.0, 1.30, -33.0 }, { 3.00, 1.30, 1.20 }, (Color){ 46, 86, 120, 255 } },
+        { { 33.0, 1.30, -28.0 }, { 1.20, 1.30, 3.00 }, (Color){ 128, 52, 44, 255 } },
+        { { 23.5, 0.75, -28.0 }, { 0.75, 0.75, 0.75 }, colWoodCrate },
+        { { 23.5, 2.25, -28.0 }, { 0.75, 0.75, 0.75 }, colWoodCrate },
+        { { 29.5, 0.75, -26.0 }, { 0.75, 0.75, 0.75 }, colWoodCrate },
+        { { 28.0, 0.60, -23.0 }, { 1.80, 0.60, 0.25 }, colConcrete2 },
+        { { 22.0, 0.70, -25.0 }, { 1.10, 0.70, 0.50 }, (Color){ 52, 78, 60, 255 } },
+        { { 22.0, 1.42, -25.0 }, { 1.15, 0.06, 0.55 }, (Color){ 40, 60, 46, 255 } },
 
-        { { -10, 1.5,  10 }, { 4.0, 1.5, 0.3 }, colConcrete2 },
-        { {  10, 1.5, -10 }, { 4.0, 1.5, 0.3 }, colConcrete2 },
-        { { -10, 1.5, -10 }, { 0.3, 1.5, 4.0 }, colConcrete2 },
-        { {  10, 1.5,  10 }, { 0.3, 1.5, 4.0 }, colConcrete2 },
+        // --- south-west container yard: mirror of the north-east ---
+        { { -26.0, 1.30, 33.0 }, { 3.00, 1.30, 1.20 }, (Color){ 46, 86, 120, 255 } },
+        { { -33.0, 1.30, 28.0 }, { 1.20, 1.30, 3.00 }, (Color){ 128, 52, 44, 255 } },
+        { { -23.5, 0.75, 28.0 }, { 0.75, 0.75, 0.75 }, colWoodCrate },
+        { { -23.5, 2.25, 28.0 }, { 0.75, 0.75, 0.75 }, colWoodCrate },
+        { { -29.5, 0.75, 26.0 }, { 0.75, 0.75, 0.75 }, colWoodCrate },
+        { { -28.0, 0.60, 23.0 }, { 1.80, 0.60, 0.25 }, colConcrete2 },
+        { { -22.0, 0.70, 25.0 }, { 1.10, 0.70, 0.50 }, (Color){ 52, 78, 60, 255 } },
+        { { -22.0, 1.42, 25.0 }, { 1.15, 0.06, 0.55 }, (Color){ 40, 60, 46, 255 } },
 
-        { { -35, 0.75,  15 }, { 0.75, 0.75, 0.75 }, colWoodCrate },
-        { { -33, 0.75,  15 }, { 0.75, 0.75, 0.75 }, colWoodCrate },
-        { { -35, 2.25,  15 }, { 0.75, 0.75, 0.75 }, colWoodCrate },
-        { {  35, 0.75, -15 }, { 0.75, 0.75, 0.75 }, colWoodCrate },
-        { {  37, 0.75, -15 }, { 0.75, 0.75, 0.75 }, colWoodCrate },
-        { {   0, 0.75,  30 }, { 0.75, 0.75, 0.75 }, colWoodCrate },
-        { {   0, 0.75, -30 }, { 0.75, 0.75, 0.75 }, colWoodCrate },
-        { { -20, 0.75,   5 }, { 0.75, 0.75, 0.75 }, colWoodCrate },
-        { {  20, 0.75,  -5 }, { 0.75, 0.75, 0.75 }, colWoodCrate },
+        // --- staggered concrete cover on the four centre lanes ---
+        { { -2.5, 0.60, -14.0 }, { 2.20, 0.60, 0.30 }, colConcrete2 },
+        { {  2.0, 0.60,  -9.0 }, { 1.50, 0.60, 0.30 }, colConcrete2 },
+        { {  2.5, 0.60,  14.0 }, { 2.20, 0.60, 0.30 }, colConcrete2 },
+        { { -2.0, 0.60,   9.0 }, { 1.50, 0.60, 0.30 }, colConcrete2 },
+        { { 14.0, 0.60,   2.5 }, { 0.30, 0.60, 2.20 }, colConcrete2 },
+        { {  9.0, 0.60,  -2.0 }, { 0.30, 0.60, 1.50 }, colConcrete2 },
+        { { -14.0, 0.60, -2.5 }, { 0.30, 0.60, 2.20 }, colConcrete2 },
+        { { -9.0, 0.60,   2.0 }, { 0.30, 0.60, 1.50 }, colConcrete2 },
 
-        { { -40, 1, -40 }, { 1.5, 1.0, 1.5 }, colPillar },
-        { {  40, 1,  40 }, { 1.5, 1.0, 1.5 }, colPillar },
-        { { -40, 1,  40 }, { 1.5, 1.0, 1.5 }, colPillar },
-        { {  40, 1, -40 }, { 1.5, 1.0, 1.5 }, colPillar },
+        // --- spawn gates: flanking barriers keep the centre line open ---
+        { {  -5.0, 0.65, -36.0 }, { 1.90, 0.65, 0.35 }, colConcrete },
+        { {   5.0, 0.65, -36.0 }, { 1.90, 0.65, 0.35 }, colConcrete },
+        { {  -5.0, 0.65,  36.0 }, { 1.90, 0.65, 0.35 }, colConcrete },
+        { {   5.0, 0.65,  36.0 }, { 1.90, 0.65, 0.35 }, colConcrete },
+        { {  36.0, 0.65,  -5.0 }, { 0.35, 0.65, 1.90 }, colConcrete },
+        { {  36.0, 0.65,   5.0 }, { 0.35, 0.65, 1.90 }, colConcrete },
+        { { -36.0, 0.65,  -5.0 }, { 0.35, 0.65, 1.90 }, colConcrete },
+        { { -36.0, 0.65,   5.0 }, { 0.35, 0.65, 1.90 }, colConcrete },
+        { {  16.0, 0.75,  16.0 }, { 0.75, 0.75, 0.75 }, colWoodCrate },
+        { { -16.0, 0.75, -16.0 }, { 0.75, 0.75, 0.75 }, colWoodCrate },
+        { {  16.0, 0.75, -16.0 }, { 0.75, 0.75, 0.75 }, colWoodCrate },
+        { { -16.0, 0.75,  16.0 }, { 0.75, 0.75, 0.75 }, colWoodCrate },
 
-        // --- v3 map: south outpost (raised plaza + steps) ---
-        { {   0, 0.25, -40 }, { 4.0, 0.25, 4.0 }, colPlatform },
-        { {   0, 0.85, -43.7 }, { 4.0, 0.55, 0.15 }, colRailing },
-        { { -3.85, 0.85, -40 }, { 0.15, 0.55, 4.0 }, colRailing },
-        { {  3.85, 0.85, -40 }, { 0.15, 0.55, 4.0 }, colRailing },
-        { {   0, 0.125, -35.3 }, { 2.5, 0.125, 0.5 }, colStair },
-        { {   2.4, 1.25, -41.2 }, { 0.75, 0.75, 0.75 }, colWoodCrate },
-        { {  -2.4, 1.25, -38.6 }, { 0.75, 0.75, 0.75 }, colWoodCrate },
-
-        // --- shipping containers (landmarks + big cover) ---
-        { { -40, 1.35, 8 }, { 1.3, 1.35, 3.4 }, (Color){ 46, 86, 120, 255 } },
-        { { 40.5, 1.35, -34 }, { 3.4, 1.35, 1.3 }, (Color){ 128, 52, 44, 255 } },
-
-        // --- dumpster + pallets + concrete cover ---
-        { { -22, 0.7, 18 }, { 1.1, 0.7, 0.5 }, (Color){ 52, 78, 60, 255 } },
-        { { -22, 1.42, 18 }, { 1.15, 0.06, 0.55 }, (Color){ 40, 60, 46, 255 } },
-        { { 18, 0.10, -20 }, { 1.1, 0.10, 0.9 }, colWoodDark },
-        { { 18, 0.30, -20 }, { 1.0, 0.10, 0.85 }, colWood },
-        { { 18, 0.50, -20 }, { 0.95, 0.10, 0.8 }, colWoodDark },
-        { { 28, 0.9, 4 }, { 2.4, 0.9, 0.25 }, colConcrete2 },
-        { { 30.15, 0.9, 6 }, { 0.25, 0.9, 2.25 }, colConcrete2 },
-
-        // --- sandbag line near center-south ---
-        { { 0, 0.35, 20 }, { 2.6, 0.35, 0.5 }, (Color){ 122, 110, 82, 255 } },
-        { { 0.8, 0.89, 20.4 }, { 1.9, 0.24, 0.45 }, (Color){ 112, 101, 76, 255 } },
-
-        // --- extra crate stack east ---
-        { { 31, 0.75, -8 }, { 0.75, 0.75, 0.75 }, colWoodCrate },
-        { { 33, 0.75, -8 }, { 0.75, 0.75, 0.75 }, colWoodCrate },
-        { { 32, 2.25, -8 }, { 0.75, 0.75, 0.75 }, colWoodCrate },
-
-        // --- accent light fixtures (cool colored floods) ---
-        { { -14, 3.1, -49.36 }, { 1.5, 0.55, 0.14 }, (Color){ 150, 232, 255, 255 } },
-        { { -30, 3.2, 21.55 }, { 1.4, 0.5, 0.14 }, (Color){ 190, 182, 255, 255 } },
+        // --- accent floods mounted on the north and south walls ---
+        { { -26.0, 3.20, -49.36 }, { 1.60, 0.50, 0.14 }, (Color){ 150, 232, 255, 255 } },
+        { {  26.0, 3.20,  49.36 }, { 1.60, 0.50, 0.14 }, (Color){ 190, 182, 255, 255 } },
     };
+
     int n = (int)(sizeof(b) / sizeof(b[0]));
     if (n > WORLD_MAX_BOXES) n = WORLD_MAX_BOXES;
     for (int i = 0; i < n; i++) map->boxes[i] = b[i];
     map->boxCount = n;
 
-    // Metadata used by spawning, loot, lighting and net sync. These are the
-    // original v3 positions, kept exactly so CLASSIC behaves as before.
+    // Metadata used by spawning, loot, lighting and net sync. The layout is
+    // point-symmetric: each spawn, yard, hangar and lane has a mirror.
     Vector3 players[WORLD_MAX_PLAYER_SPAWNS] = {
-        {  0.0f, 0.0f,  12.0f }, { -11.0f, 0.0f, -6.0f },
-        { 10.0f, 0.0f,  22.0f }, {   0.0f, 0.0f, -20.0f },
+        {   0.0f, 0.0f, -42.0f }, {  42.0f, 0.0f,   0.0f },
+        {   0.0f, 0.0f,  42.0f }, { -42.0f, 0.0f,   0.0f },
     };
     for (int i = 0; i < WORLD_MAX_PLAYER_SPAWNS; i++) map->playerSpawns[i] = players[i];
 
     Vector3 enemies[MAX_ENEMIES] = {
-        {  20.0f, 0.9f, -20.0f }, { -20.0f, 0.9f,  20.0f },
-        {   0.0f, 0.9f, -35.0f }, {  30.0f, 0.9f,  10.0f },
-        { -30.0f, 0.9f, -10.0f }, {   0.0f, 0.9f,  38.0f },
+        { -27.0f, 0.9f, -17.0f }, {  27.0f, 0.9f,  17.0f },
+        {  18.0f, 0.9f, -27.0f }, { -18.0f, 0.9f,  27.0f },
+        {  35.0f, 0.9f, -10.0f }, { -35.0f, 0.9f,  10.0f },
     };
     for (int i = 0; i < MAX_ENEMIES; i++) map->enemySpawns[i] = enemies[i];
     map->enemySpawnCount = MAX_ENEMIES;
 
     Vector3 barrels[MAX_BARRELS] = {
-        { -8, 0, 6 }, { 8, 0, -6 }, { -14, 0, -14 },
-        { 14, 0, 14 }, { 0, 0, -12 }, { -6, 0, 30 },
+        { -8, 0, 6 }, { 8, 0, -6 }, { -18, 0, 14 },
+        { 18, 0, -14 }, { -20, 0, -5 }, { 20, 0, 5 },
     };
     for (int i = 0; i < MAX_BARRELS; i++) map->barrelSpots[i] = barrels[i];
     map->barrelCount = MAX_BARRELS;
 
     Vector3 pickups[MAX_PICKUPS] = {
-        { -30, 1.0f,  -5 }, {  30, 1.0f,   5 }, {   6, 1.0f,   9 },
-        { -25, 1.0f, -25 }, {  25, 1.0f,  25 }, { -30, 1.0f,  25 },
-        { 36.5f, 4.5f, 25 }, {   0, 1.0f,  35 },
+        { -27.0f, 1.0f, -29.0f }, { 27.0f, 1.0f, 29.0f },
+        {  26.0f, 1.0f, -27.0f }, { -26.0f, 1.0f, 27.0f },
+        {   5.0f, 1.0f, -16.0f }, { -5.0f, 1.0f, 16.0f },
+        {   5.0f, 1.0f,   5.0f }, { -5.0f, 1.0f, -5.0f },
     };
     PickupType kinds[MAX_PICKUPS] = {
-        PICKUP_AMMO, PICKUP_AMMO, PICKUP_AMMO, PICKUP_AMMO,
-        PICKUP_HEALTH, PICKUP_HEALTH, PICKUP_HEALTH, PICKUP_AMMO,
+        PICKUP_HEALTH, PICKUP_HEALTH, PICKUP_AMMO, PICKUP_AMMO,
+        PICKUP_AMMO, PICKUP_AMMO, PICKUP_HEALTH, PICKUP_AMMO,
     };
     for (int i = 0; i < 8; i++) {
         map->pickupSpots[i] = pickups[i];
@@ -199,13 +174,13 @@ static void World_Classic(WorldMap* map) {
     map->pickupCount = 8;
 
     Vector3 street[WORLD_MAX_STREET_LAMPS] = {
-        { -12, 4.6f, -12 }, { 12, 4.6f, 12 }, { -12, 4.6f, 14 }, { 14, 4.6f, -12 },
+        { -14, 4.6f, -14 }, { 14, 4.6f, -14 }, { -14, 4.6f, 14 }, { 14, 4.6f, 14 },
     };
     for (int i = 0; i < WORLD_MAX_STREET_LAMPS; i++) map->streetLamps[i] = street[i];
     map->streetLampCount = WORLD_MAX_STREET_LAMPS;
 
     Vector3 accents[WORLD_MAX_ACCENT_LAMPS] = {
-        { -14, 3.1f, -48.7f }, { -30, 3.2f, 21.05f },
+        { -26, 3.2f, -48.8f }, { 26, 3.2f, 48.8f },
     };
     for (int i = 0; i < WORLD_MAX_ACCENT_LAMPS; i++) map->accentLamps[i] = accents[i];
     map->accentLampCount = WORLD_MAX_ACCENT_LAMPS;
@@ -1754,16 +1729,31 @@ static void DrawBoxEnhanced(Box b, Vector3 camPos) {
                                         b.center.z + b.halfExtents.z + 0.02f }, 0.028f, 6, 5,
                              (Color){ 40, 26, 14, 255 });
     }
-    if (isWall && size.y > 3.5f && size.x > 3.0f) {
+    if (isWall && size.y > 3.5f && (size.x > 3.0f || size.z > 3.0f)) {
+        bool alongX = size.x >= size.z;
         for (int k = -1; k <= 1; k += 2) {
-            Vector3 wp = { b.center.x + k * size.x * 0.25f, b.center.y + 0.4f, b.center.z + b.halfExtents.z + 0.03f };
-            DrawCube(wp, 0.92f, 0.92f, 0.04f, (Color){ 25, 35, 50, 255 });
-            DrawCube((Vector3){ wp.x, wp.y, wp.z + 0.022f }, 0.78f, 0.78f, 0.02f,
-                     (Color){ 150, 190, 215, 255 });
-            DrawCube((Vector3){ wp.x, wp.y, wp.z + 0.032f }, 0.07f, 0.78f, 0.02f,
-                     (Color){ 60, 36, 20, 255 });
-            DrawCube((Vector3){ wp.x, wp.y, wp.z + 0.032f }, 0.78f, 0.07f, 0.02f,
-                     (Color){ 60, 36, 20, 255 });
+            Vector3 wp = alongX
+                ? (Vector3){ b.center.x + k * size.x * 0.25f, b.center.y + 0.4f,
+                             b.center.z + b.halfExtents.z + 0.03f }
+                : (Vector3){ b.center.x + b.halfExtents.x + 0.03f, b.center.y + 0.4f,
+                             b.center.z + k * size.z * 0.25f };
+            if (alongX) {
+                DrawCube(wp, 0.92f, 0.92f, 0.04f, (Color){ 25, 35, 50, 255 });
+                DrawCube((Vector3){ wp.x, wp.y, wp.z + 0.022f }, 0.78f, 0.78f, 0.02f,
+                         (Color){ 150, 190, 215, 255 });
+                DrawCube((Vector3){ wp.x, wp.y, wp.z + 0.032f }, 0.07f, 0.78f, 0.02f,
+                         (Color){ 60, 36, 20, 255 });
+                DrawCube((Vector3){ wp.x, wp.y, wp.z + 0.032f }, 0.78f, 0.07f, 0.02f,
+                         (Color){ 60, 36, 20, 255 });
+            } else {
+                DrawCube(wp, 0.04f, 0.92f, 0.92f, (Color){ 25, 35, 50, 255 });
+                DrawCube((Vector3){ wp.x + 0.022f, wp.y, wp.z }, 0.02f, 0.78f, 0.78f,
+                         (Color){ 150, 190, 215, 255 });
+                DrawCube((Vector3){ wp.x + 0.032f, wp.y, wp.z }, 0.02f, 0.78f, 0.07f,
+                         (Color){ 60, 36, 20, 255 });
+                DrawCube((Vector3){ wp.x + 0.032f, wp.y, wp.z }, 0.02f, 0.07f, 0.78f,
+                         (Color){ 60, 36, 20, 255 });
+            }
         }
         DrawCube((Vector3){ b.center.x, b.center.y + b.halfExtents.y - 0.12f, b.center.z },
                  size.x + 0.10f, 0.18f, size.z + 0.10f, (Color){ 60, 36, 20, 255 });
@@ -1979,6 +1969,44 @@ static void DrawClassicProps(const WorldMap* map, float time, Vector3 camPos) {
     DrawCube((Vector3){ 0, 0.05f, -4.2f }, 96, 0.04f, 0.9f, (Color){ 172, 170, 162, 255 });
     DrawCube((Vector3){ 4.2f, 0.05f, 0 }, 0.9f, 0.04f, 96, (Color){ 172, 170, 162, 255 });
     DrawCube((Vector3){ -4.2f, 0.05f, 0 }, 0.9f, 0.04f, 96, (Color){ 172, 170, 162, 255 });
+
+    // Central signal tower: glass bands, a hazard stripe under the deck,
+    // antenna arms and a slowly pulsing red beacon. Collision is the plain
+    // three-box stack in the layout; this is all presentation.
+    for (int k = -1; k <= 1; k += 2) {
+        for (int row = 0; row < 2; row++) {
+            float wy = 4.65f + (float)row * 0.70f;
+            DrawCube((Vector3){ k * 1.615f, wy, 0 }, 0.03f, 0.50f, 2.10f,
+                     (Color){ 30, 40, 54, 255 });
+            DrawCube((Vector3){ 0, wy, k * 1.615f }, 2.10f, 0.50f, 0.03f,
+                     (Color){ 30, 40, 54, 255 });
+        }
+        DrawCube((Vector3){ k * 1.615f, 6.02f, 0 }, 0.03f, 0.26f, 3.10f,
+                 (Color){ 168, 62, 46, 255 });
+        DrawCube((Vector3){ 0, 6.02f, k * 1.615f }, 3.10f, 0.26f, 0.03f,
+                 (Color){ 168, 62, 46, 255 });
+    }
+    // lit panes on the south face, proud of the glass band
+    DrawCube((Vector3){ -0.55f, 4.65f, 1.640f }, 0.62f, 0.28f, 0.02f,
+             (Color){ 158, 200, 222, 255 });
+    DrawCube((Vector3){  0.55f, 5.35f, 1.640f }, 0.62f, 0.28f, 0.02f,
+             (Color){ 185, 214, 228, 255 });
+    // deck railing
+    for (int k = -1; k <= 1; k += 2) {
+        DrawCube((Vector3){ 0, 6.58f, k * 2.22f }, 4.54f, 0.16f, 0.08f,
+                 (Color){ 52, 54, 56, 255 });
+        DrawCube((Vector3){ k * 2.22f, 6.58f, 0 }, 0.08f, 0.16f, 4.54f,
+                 (Color){ 52, 54, 56, 255 });
+    }
+    // mast arms + antenna + beacon
+    DrawCube((Vector3){ 0, 7.25f, 0 }, 1.70f, 0.05f, 0.05f, (Color){ 58, 60, 63, 255 });
+    DrawCube((Vector3){ 0, 8.35f, 0 }, 1.10f, 0.05f, 0.05f, (Color){ 58, 60, 63, 255 });
+    DrawCylinderEx((Vector3){ 0, 9.90f, 0 }, (Vector3){ 0, 11.10f, 0 },
+                   0.045f, 0.018f, 6, (Color){ 58, 60, 63, 255 });
+    float beacon = 0.5f + 0.5f * sinf(time * 2.4f);
+    DrawCube((Vector3){ 0, 11.20f, 0 }, 0.20f, 0.24f, 0.20f, (Color){ 255, 86, 62, 255 });
+    DrawSphereEx((Vector3){ 0, 11.20f, 0 }, 0.18f + beacon * 0.10f, 8, 6,
+                 (Color){ 255, 120, 90, 255 });
 
     for (int i = 0; i < map->streetLampCount; i++) {
         Vector3 base = { map->streetLamps[i].x, 0.0f, map->streetLamps[i].z };
