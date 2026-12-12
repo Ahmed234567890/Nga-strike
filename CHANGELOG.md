@@ -49,14 +49,20 @@ Documentation rules live in [`AGENTS.md`](AGENTS.md).
   Matching 70° → 48° for the AKR magnified the stock into the camera; keeping
   the weapon projection fixed makes ADS a world zoom without ballooning the
   gun, and lets the sights stay on the crosshair.
+- Pulled the pistol back to correct its apparent size. At the fixed 62° FOV the
+  pistol still filled more screen than the AKR, so its hip anchor moved from
+  `(0.28, -0.30, -1.14)` to `(0.355, -0.381, -1.45)` and its ADS anchor from
+  `(0, 0, -0.86)` to `(0, 0, -1.10)`. X/Y were scaled with Z to keep the same
+  screen placement while shrinking the model; the sights still project onto
+  the crosshair.
 - Sprint now swings the muzzle outboard by 26°, so the low-ready shows the
   rifle in profile instead of pointing its buttpad at the camera.
 - Verification: `ninja`, `ninja nga_strike_mj`, `ninja check` and
   `ninja check-mj` all pass. Live Xephyr screenshots (`--no-ai --world classic`,
   F12) covered pistol/AKR/sniper hip, pistol/AKR ADS, scoped sniper, AKR
   sprint, and all three mid-reload poses. Follow-up fixes from those shots:
-  AKR ADS stock occlusion, oversized buttpads, off-screen reload hand, and the
-  sprint buttpad wall. Note: simulated top-row keys need raw X keycodes (10,
+  AKR ADS stock occlusion, oversized buttpads, off-screen reload hand, the
+  sprint buttpad wall, and pistol scale. Note: simulated top-row keys need raw X keycodes (10,
   11, 12) under Xephyr — `XKeysymToKeycode` returns keypad codes for the
   keysyms; XTest relative mouse motion still cannot turn the camera. Testing a
   reload requires firing first, because pressing `R` with a full magazine is

@@ -662,8 +662,8 @@ void Weapon_DrawViewmodel(int index, Vector3 off, float muzzleTimer, float reloa
 
     // Hip and ADS anchors are the local sight-line origin. In ADS the sight
     // sits exactly on the camera axis, so the crosshair is the point of aim.
-    Vector3 hip = { 0.280f, -0.300f, -1.142f };
-    Vector3 ads = { 0.000f,  0.000f, -0.860f };
+    Vector3 hip = { 0.355f, -0.381f, -1.450f };
+    Vector3 ads = { 0.000f,  0.000f, -1.100f };
     float hipYaw = 5.0f, hipPitch = 1.0f;
     if (index == 1) {
         hip = (Vector3){ 0.300f, -0.340f, -1.258f };
