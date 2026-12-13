@@ -1702,9 +1702,12 @@ void Game_Draw(Game* g) {
     DamageFX_DrawIndicators(g->dmgInds, MAX_DAMAGE_INDICATORS, &g->player, g->yaw);
     DamageFX_DrawNumbers(g->dmgNums, MAX_DAMAGE_NUMBERS, g->camera);
     Weapon_DrawHitMarker(g->hitMarkerTimer, g->hitMarkerType);
+    const char* worldName = g->world.mode == WORLD_CLASSIC ? "CLASSIC"
+                          : g->world.mode == WORLD_RANDOM ? "RANDOM 100" : "RANDOM 256";
     UI_DrawHUD(&g->player, w, g->weapons, g->curWeapon, g->reloading,
                g->reloading ? g->reloadPrevT : 0,
-               g->kills, g->score, g->gameTime, g->adsBlend, g->net.active);
+               g->kills, g->score, g->gameTime, g->adsBlend, g->net.active,
+               worldName);
     UI_DrawNetHud(&g->net, g->camera, g->gameTime, g->kills);
     UI_DrawHeadshotBanner(g->headshotBanner, g->headshotStreak, g->headshots);
 

@@ -251,7 +251,10 @@
       hangars, mirrored NE/SW container yards, staggered lane cover, open spawn
       gates and updated nav/loot/spawn metadata
 - [ ] Random-city landmarks and cover pass
-- [ ] Rework the HUD and pause/settings menu layout
+- [x] Rework the HUD and pause/settings menu layout: top-left match strip,
+      segmented vitals with spawn-shield countdown, weapon-tab/ammo panel with
+      staged reload, and a two-column SYSTEM/MATCH settings board with a live
+      map/FPS header
 - [x] Weapon viewmodel and first-person animation pass (see above)
 - [ ] Remaining procedural animation, graphics and weapon polish
 - [ ] Wire enemy capsules into live physics (model supports them; only local

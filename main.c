@@ -143,14 +143,21 @@ int main(int argc, char** argv) {
         // bug reports and for verifying rendering on machines where desktop
         // capture cannot see a fullscreen GL surface.
         if (IsKeyPressed(KEY_F12)) {
+            int shotIndex = screenshotIndex++;
             char shotPath[64];
-            snprintf(shotPath, sizeof(shotPath), "nga_shot_%03d.png",
-                     screenshotIndex++);
+            snprintf(shotPath, sizeof(shotPath), "nga_shot_%03d.png", shotIndex);
             // raylib's TakeScreenshot can also emit a default-named file; do
             // the two calls directly so one F12 press writes exactly one PNG.
             Image shot = LoadImageFromScreen();
             ExportImage(shot, shotPath);
             UnloadImage(shot);
+            // raylib's EndDrawing() also has a built-in F12 screenshot
+            // (SUPPORT_SCREEN_CAPTURE) that writes screenshotNNN.png. Remove
+            // that duplicate; our counters start together at zero and advance
+            // once per press, so the names line up.
+            char dupPath[64];
+            snprintf(dupPath, sizeof(dupPath), "screenshot%03d.png", shotIndex);
+            remove(dupPath);
             TraceLog(LOG_INFO, "screenshot: %s", shotPath);
         }
     }

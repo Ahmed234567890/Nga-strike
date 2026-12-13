@@ -15,7 +15,7 @@ Play solo against AI enemies, or jump into a LAN match with up to 4 players — 
 - **Pickups** — health and ammo crates that respawn on a timer. Random cities scatter them through sites and around the road network, and generation checks that every one is reachable.
 - **Movement** — sprint, jump, aim-down-sights with per-weapon world FOV and sensitivity, and a spawn shield after respawning. The first-person gun keeps its own fixed FOV, so the ADS world zoom does not balloon the model.
 - **Rendering** — dynamic shadow maps (off / low / high / ultra) that follow the player across 256 m maps, with slope-scaled bias, contact AO, colored point lights and specular pools, height/distance fog, particles, tracers, bullet decals and fully modelled first-person viewmodels with articulated hands, slide/bolt/reload/switch animation. The sky sun and its glow track the shadow light, so the visible sun always matches the shadows. Bots outside the view frustum are culled and distant bots use a cheaper model; random-map sun shadows use a lightweight caster pass while Classic keeps the full lit-shadow pass.
-- **HUD** — health, kills, score, timer, reload/ammo display, hitmarkers, headshot banners, and directional damage indicators.
+- **HUD** — a top-left match strip (kills, score, timer and the live map name), a bottom-left vitals panel with a 16-segment health bar, wound state and spawn-shield countdown, and a bottom-right weapon block with ammo-state slot tabs, a large magazine/reserve readout, magazine bar and staged reload progress. Hitmarkers, headshot banners and directional damage indicators sit on top.
 
 ## Maps
 
@@ -123,7 +123,7 @@ Up to **4 players** over a single UDP port (default **7777**), using a host-auth
 - The **host** runs the world simulation (enemies, barrels, pickups) and relays events; clients send their player state at 30 Hz and render everyone and everything else from host snapshots (20 Hz). The host also owns the current map mode, seed and world epoch; it sends a layout hash so clients rebuild the same deterministic city, verify it and follow live remaps.
 - **Co-op and PvP in one mode** — everyone fights the same AI enemies, and players can damage each other. Watch your fire.
 - **Optional bot infighting** — turn on **BOTS FIGHT EACH OTHER** and bots treat other bots as valid targets and damage them too. They still pick the nearest visible target, so a close player can remain the focus. Host-controlled in multiplayer.
-- **Live settings menu** — `Esc` opens the settings overlay during a match without pausing: the host keeps simulating, clients keep sending state, and snapshots keep flowing. Your character stands idle (and can still be shot) while it is open. On a client, **AI ENEMIES** and **BOTS FIGHT EACH OTHER** are host-controlled and shown as `HOST`; **NEW MAP** shows `HOST ONLY`.
+- **Live settings menu** — `Esc` opens a two-column settings board during a match without pausing: `SYSTEM` on the left, `MATCH` on the right, with a header showing FPS/frame time and the live map name, box count or seed. The host keeps simulating, clients keep sending state, and snapshots keep flowing. Your character stands idle (and can still be shot) while it is open. On a client, **AI ENEMIES** and **BOTS FIGHT EACH OTHER** are host-controlled and shown as `HOST`; **NEW MAP** shows `HOST ONLY`.
 - **Host-controlled world changes** — `NEW MAP` resets the round for everyone and generates a fresh seed. Clients apply the new seed/epoch and keep their connection. Late joiners and reconnecting players receive the host's current live world, not the map from their own `nga.cfg`.
 - Kill feed, scoreboard, name tags, and per-player colors keep the match readable.
 - Dead players respawn after 3 seconds with a brief spawn shield, at a spawn point that isn't occupied.
@@ -308,7 +308,7 @@ Run it **from the project directory**: sound files and `nga.cfg` are loaded rela
 
 ## Settings
 
-Settings are stored in `nga.cfg` next to the game and saved whenever you change a persisted setting in the pause menu (`Esc`). Delete the file to reset to defaults.
+Settings are stored in `nga.cfg` next to the game and saved whenever you change a persisted setting in the pause menu (`Esc`). The menu is split into a `SYSTEM` column (resolution, fullscreen, VSYNC, shadows, FOV, sensitivity, volume, lights) and a `MATCH` column (fog, world selection, map actions, AI, resume/quit); its header shows the current map and either its box count (Classic) or seed (random). Delete the file to reset to defaults.
 
 | Setting | Values |
 | --- | --- |

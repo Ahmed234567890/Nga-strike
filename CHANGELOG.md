@@ -6,6 +6,43 @@ Documentation rules live in [`AGENTS.md`](AGENTS.md).
 
 ## 2026-12-12
 
+### HUD and settings-board layout
+
+- Replaced the old top-left health bar plus kills block and the stacked
+  bottom-right ammo text with three anchored panels. The top-left match strip
+  shows kills, score, timer and the live map name; the bottom-left vitals panel
+  shows a large health number, STABLE/WOUNDED/CRITICAL state, a 16-segment bar
+  and a spawn-shield countdown. The bottom-right weapon block adds three slot
+  tabs with ammo-state underlines, a large magazine/reserve readout, a magazine
+  fill bar and a staged reload bar (MAG OUT / MAG IN / CHARGING).
+- Moved the frame-time readout to a backed-off plate at the top right so it
+  stays legible over the sky, centered and shortened the controls strip, and
+  gave the crosshair a dark outline plus reticle dot for readability on bright
+  concrete.
+- Rebuilt the pause/settings menu as a two-column board (920×500 at 720p):
+  `SYSTEM` (resolution, fullscreen, VSYNC, shadows, FOV, sensitivity, volume,
+  point lights) and `MATCH` (fog, world, new map, copy seed, AI, infighting,
+  resume/quit). The header shows FPS/frame time and the live map with its box
+  count (Classic) or seed (random); multiplayer adds a `LIVE` badge and
+  `WORLD LIVE` footer. Keyboard selection order and mouse half-row adjustment
+  still behave as before.
+- Added a `worldName` argument to `UI_DrawHUD` so the map tag follows the live
+  world instead of hard-coding a label.
+- Verified with `ninja`, `ninja nga_strike_mj`, `ninja check` and
+  `ninja check-mj`. Xephyr captures show pistol 11/96 and AKR 29/180, the AKR
+  reload panel, volume changed to 95% by clicking the left half of the VOLUME
+  row (then restored), and a host/join pair opening and closing both menus with
+  no peer timeouts. The local `nga.cfg` sensitivity was restored to `0.0030`
+  after the input test.
+
+### F12 screenshot duplicate fix
+
+- Xephyr verification exposed that raylib's `EndDrawing()` has its own
+  `SUPPORT_SCREEN_CAPTURE` F12 handler, so every press also wrote
+  `screenshotNNN.png` next to the game's `nga_shot_NNN.png`. `main.c` now
+  removes that duplicate after exporting the custom file; a fresh run produces
+  exactly one `nga_shot_000.png` per press.
+
 ### Classic arena rework
 
 - Replaced the old ad-hoc Classic layout with a fixed, point-symmetric 100 m

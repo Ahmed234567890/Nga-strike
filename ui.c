@@ -24,79 +24,161 @@ void UI_DrawCrosshair(float gap, bool ads, bool scoped) {
     if (scoped) return;
     int cx = GetScreenWidth() / 2, cy = GetScreenHeight() / 2;
     float len = ads ? 6.0f : 9.0f;
-    Color c = ads ? (Color){ 140, 255, 140, 230 } : WHITE;
+    Color c = ads ? (Color){ 140, 255, 140, 235 } : (Color){ 246, 248, 252, 235 };
+    Color outline = (Color){ 0, 0, 0, 150 };
     float g = gap;
-    DrawLine(cx - (int)(g + len), cy, cx - (int)g, cy, c);
-    DrawLine(cx + (int)g, cy, cx + (int)(g + len), cy, c);
-    DrawLine(cx, cy - (int)(g + len), cx, cy - (int)g, c);
-    DrawLine(cx, cy + (int)g, cx, cy + (int)(g + len), c);
-    DrawCircleV((Vector2){ (float)cx, (float)cy }, 1.5f, c);
+    // dark backing strokes keep the thin reticle readable on bright concrete
+    Vector2 seg[4][2] = {
+        { { (float)cx - (g + len), (float)cy }, { (float)cx - g, (float)cy } },
+        { { (float)cx + g, (float)cy }, { (float)cx + (g + len), (float)cy } },
+        { { (float)cx, (float)cy - (g + len) }, { (float)cx, (float)cy - g } },
+        { { (float)cx, (float)cy + g }, { (float)cx, (float)cy + (g + len) } },
+    };
+    for (int i = 0; i < 4; i++) DrawLineEx(seg[i][0], seg[i][1], 3.0f, outline);
+    for (int i = 0; i < 4; i++) DrawLineEx(seg[i][0], seg[i][1], 1.2f, c);
+    DrawCircleV((Vector2){ (float)cx, (float)cy }, 2.4f, outline);
+    DrawCircleV((Vector2){ (float)cx, (float)cy }, 1.2f, c);
 }
 
 void UI_DrawHUD(const Player* player, const Weapon* w, const Weapon* weapons,
                 int curWeapon, bool reloading, float reloadT,
-                int kills, int score, float gameTime, float adsBlend, bool mp) {
+                int kills, int score, float gameTime, float adsBlend, bool mp,
+                const char* worldName) {
     int sw = GetScreenWidth(), sh = GetScreenHeight();
-    (void)weapons; (void)reloadT; (void)adsBlend;
+    (void)adsBlend;
+    const Color ink    = (Color){ 230, 233, 240, 255 };
+    const Color muted  = (Color){ 150, 158, 172, 230 };
+    const Color amber  = (Color){ 255, 196,  92, 255 };
+    const Color slit   = (Color){  58,  63,  74, 200 };
+    const Color panel  = (Color){  15,  18,  23, 215 };
 
-    // health
-    DrawRectangle(20, 20, 260, 32, (Color){ 0, 0, 0, 140 });
-    DrawRectangleLines(20, 20, 260, 32, (Color){ 180, 180, 180, 200 });
+    // ---- match strip (top left): kills, score, clock and the live map ----
+    int mx = 20, my = 18, mw = 444, mh = 54;
+    DrawRectangle(mx, my, mw, mh, panel);
+    DrawRectangle(mx, my, 3, mh, amber);
+    DrawRectangleLines(mx, my, mw, mh, (Color){ 82, 88, 102, 180 });
+    const int sepX[3] = { mx + 112, mx + 224, mx + 322 };
+    for (int i = 0; i < 3; i++)
+        DrawRectangle(sepX[i], my + 10, 1, mh - 20, slit);
+
+    DrawText("KILLS", mx + 16, my + 8, 11, muted);
+    DrawText(TextFormat("%d", kills), mx + 16, my + 22, 22, ink);
+    DrawText("SCORE", mx + 124, my + 8, 11, muted);
+    DrawText(TextFormat("%d", score), mx + 124, my + 22, 22, ink);
+    int mm = (int)gameTime / 60, ss = (int)gameTime % 60;
+    DrawText("TIME", mx + 236, my + 8, 11, muted);
+    DrawText(TextFormat("%02d:%02d", mm, ss), mx + 236, my + 22, 22, ink);
+    DrawText("MAP", mx + 326, my + 8, 11, muted);
+    DrawText(worldName && worldName[0] ? worldName : "CLASSIC",
+             mx + 326, my + 27, 13, (Color){ 210, 216, 228, 240 });
+
+    // ---- frame stats (top right, above the net scoreboard) ----
+    const char* frameTxt = TextFormat("%d FPS  //  %.1f MS", GetFPS(), GetFrameTime() * 1000.0f);
+    int ftw = MeasureText(frameTxt, 13);
+    DrawRectangle(sw - 30 - ftw, 15, ftw + 20, 23, (Color){ 15, 18, 23, 165 });
+    DrawRectangle(sw - 30 - ftw, 15, 2, 23, (Color){ 255, 196, 92, 200 });
+    DrawText(frameTxt, sw - 20 - ftw, 22, 13, (Color){ 186, 196, 210, 235 });
+
+    // ---- vitals (bottom left) ----
+    int vw = 292, vh = 130, vx = 20, vy = sh - 42 - vh;
     float hpFrac = ClampF(player->health / PLAYER_MAX_HEALTH, 0, 1);
     Color hpCol = { (unsigned char)(220 * (1 - hpFrac) + 60 * hpFrac),
-                    (unsigned char)(60 * (1 - hpFrac) + 200 * hpFrac), 60, 255 };
-    DrawRectangle(24, 24, (int)(252 * hpFrac), 24, hpCol);
-    DrawText(TextFormat("%d", (int)player->health), 30, 28, 20, RAYWHITE);
-    if (player->spawnProtect > 0)
-        DrawText("SPAWN SHIELD", 24, 56, 16, (Color){ 140, 220, 255, 220 });
+                    (unsigned char)(60 * (1 - hpFrac) + 200 * hpFrac), 70, 255 };
+    DrawRectangle(vx, vy, vw, vh, panel);
+    DrawRectangle(vx, vy, 3, vh, hpCol);
+    DrawRectangleLines(vx, vy, vw, vh, (Color){ 82, 88, 102, 180 });
+    DrawText("VITALS", vx + 16, vy + 10, 12, muted);
+    const char* hpState = player->health < 35 ? "CRITICAL"
+                        : player->health < 70 ? "WOUNDED" : "STABLE";
+    Color stateCol = player->health < 35 ? (Color){ 255, 96, 80, 235 }
+                   : player->health < 70 ? (Color){ 255, 196, 92, 235 }
+                                        : (Color){ 150, 220, 160, 235 };
+    DrawText(hpState, vx + vw - 16 - MeasureText(hpState, 12), vy + 10, 12, stateCol);
 
-    // kills / score / time
-    DrawRectangle(20, 60, 260, 56, (Color){ 0, 0, 0, 110 });
-    DrawText(TextFormat("KILLS %d   SCORE %d", kills, score), 28, 66, 20, RAYWHITE);
-    (void)adsBlend;
-    int mm = (int)gameTime / 60, ss = (int)gameTime % 60;
-    DrawText(TextFormat("TIME %02d:%02d", mm, ss), 28, 90, 18, (Color){ 200, 200, 200, 220 });
+    const char* hpTxt = TextFormat("%d", (int)player->health);
+    DrawText(hpTxt, vx + 16, vy + 22, 48, ink);
+    DrawText("/ 100", vx + 16 + MeasureText(hpTxt, 48) + 9, vy + 44, 16, muted);
 
-    // weapon slots
-    const char* names[WEAPON_COUNT] = { "1 PISTOL", "2 AKR", "3 SNIPER" };
+    const int segs = 16;
+    const float barW = (float)(vw - 32), barH = 10.0f, segGap = 2.0f;
+    float segW = (barW - segGap * (segs - 1)) / segs;
+    for (int i = 0; i < segs; i++) {
+        Rectangle r = { vx + 16 + (float)i * (segW + segGap), vy + 86, segW, barH };
+        bool filled = ((float)i + 0.001f) / segs < hpFrac;
+        DrawRectangleRec(r, filled ? hpCol : (Color){ 38, 42, 50, 220 });
+    }
+    if (player->spawnProtect > 0.0f) {
+        DrawText(TextFormat("SPAWN SHIELD %.1fS", player->spawnProtect),
+                 vx + 16, vy + 103, 12, (Color){ 140, 220, 255, 235 });
+    } else {
+        DrawText("OPERATIVE READY", vx + 16, vy + 103, 11, (Color){ 150, 158, 172, 170 });
+    }
+
+    // ---- weapon slot tabs (above the weapon panel) ----
+    int pw = 328, ph = 138, px = sw - 20 - pw, py = sh - 42 - ph;
+    static const char* slotNames[WEAPON_COUNT] = { "1 PISTOL", "2 AKR", "3 SNIPER" };
+    static const char* slotClass[WEAPON_COUNT] = { "SIDEARM", "ASSAULT RIFLE", "MARKSMAN" };
+    int tabW = 102, tabH = 26, tabGap = 6;
+    int tabX0 = px + pw - (WEAPON_COUNT * tabW + (WEAPON_COUNT - 1) * tabGap);
     for (int i = 0; i < WEAPON_COUNT; i++) {
-        int x = sw - 320 + i * 100, y = sh - 160;
-        Color bg = (i == curWeapon) ? (Color){ 70, 140, 90, 220 } : (Color){ 20, 22, 28, 170 };
-        DrawRectangle(x, y, 92, 30, bg);
-        DrawRectangleLines(x, y, 92, 30, (i == curWeapon) ? GREEN : GRAY);
-        DrawText(names[i], x + 6, y + 8, 14, RAYWHITE);
+        int tx = tabX0 + i * (tabW + tabGap), ty = py - tabH - 6;
+        bool sel = (i == curWeapon);
+        bool dry = weapons[i].ammoInMag == 0 && weapons[i].ammoReserve == 0;
+        DrawRectangle(tx, ty, tabW, tabH,
+                      sel ? (Color){ 54, 46, 30, 245 } : (Color){ 20, 23, 29, 210 });
+        DrawRectangleLines(tx, ty, tabW, tabH,
+                           sel ? (Color){ 255, 196, 92, 230 } : (Color){ 58, 64, 76, 200 });
+        Color tc = sel ? amber : dry ? (Color){ 105, 109, 120, 220 } : (Color){ 205, 210, 220, 235 };
+        DrawText(slotNames[i], tx + 8, ty + 7, 12, tc);
+        Color ammoDot = weapons[i].ammoInMag > 0 ? (Color){ 130, 205, 145, 235 }
+                      : weapons[i].ammoReserve > 0 ? (Color){ 255, 196, 92, 235 }
+                                                   : (Color){ 190, 80, 70, 235 };
+        DrawRectangle(tx + 8, ty + tabH - 3, tabW - 16, 2, ammoDot);
     }
 
-    DrawText(w->name, sw - 30 - MeasureText(w->name, 28), sh - 120, 28, (Color){ 200, 200, 200, 255 });
-    const char* ammoTxt;
-    Color ammoCol = RAYWHITE;
-    if (reloading) { ammoTxt = "RELOADING"; ammoCol = (Color){ 255, 200, 80, 255 }; }
-    else {
-        ammoTxt = TextFormat("%d / %d", w->ammoInMag, w->ammoReserve);
-        if (w->ammoInMag == 0) ammoCol = (Color){ 255, 90, 90, 255 };
-        else if (w->ammoInMag <= w->magSize / 4) ammoCol = (Color){ 255, 200, 80, 255 };
-    }
-    int tw = MeasureText(ammoTxt, 42);
-    DrawText(ammoTxt, sw - tw - 30, sh - 70, 42, ammoCol);
+    // ---- weapon panel (bottom right) ----
+    DrawRectangle(px, py, pw, ph, panel);
+    DrawRectangle(px, py, pw, 2, amber);
+    DrawRectangleLines(px, py, pw, ph, (Color){ 82, 88, 102, 180 });
+    DrawText(w->name, px + 18, py + 10, 22, ink);
+    const char* cls = (curWeapon >= 0 && curWeapon < WEAPON_COUNT) ? slotClass[curWeapon] : "";
+    DrawText(cls, px + pw - 18 - MeasureText(cls, 11), py + 17, 11, muted);
+
+    Color magCol = ink;
+    if (w->ammoInMag == 0) magCol = (Color){ 255, 90, 80, 255 };
+    else if (w->ammoInMag <= w->magSize / 4) magCol = amber;
+
     if (reloading) {
-        // staged reload progress bar with insert tick
-        int bw = 220, bx = sw - bw - 30, by = sh - 100;
-        DrawRectangle(bx, by, bw, 8, (Color){ 0, 0, 0, 160 });
-        DrawRectangle(bx, by, (int)(bw * ClampF(reloadT, 0, 1)), 8, (Color){ 255, 200, 80, 255 });
-        int ix = bx + (int)(bw * 0.62f);
-        DrawRectangle(ix - 1, by - 3, 2, 14, WHITE);
-        // phase label
+        DrawText("RELOADING", px + 18, py + 44, 26, amber);
         const char* phase = (reloadT < 0.35f) ? "MAG OUT" : (reloadT < 0.62f) ? "MAG IN" : "CHARGING";
-        DrawText(phase, bx + bw - MeasureText(phase, 16) , by - 22, 16, (Color){ 255, 220, 130, 230 });
+        DrawText(phase, px + pw - 18 - MeasureText(phase, 11), py + 54, 11,
+                 (Color){ 255, 220, 130, 230 });
+        int bw = pw - 36, bx = px + 18, by = py + 100;
+        DrawRectangle(bx, by, bw, 6, (Color){ 36, 40, 48, 240 });
+        DrawRectangle(bx, by, (int)(bw * ClampF(reloadT, 0, 1)), 6, amber);
+        int ix = bx + (int)(bw * 0.62f);
+        DrawRectangle(ix - 1, by - 3, 2, 12, RAYWHITE);
+        DrawText("STAGED RELOAD", px + 18, py + 114, 11, muted);
+    } else {
+        const char* magTxt = TextFormat("%d", w->ammoInMag);
+        DrawText(magTxt, px + 18, py + 38, 52, magCol);
+        DrawText(TextFormat("/ %d", w->ammoReserve),
+                 px + 18 + MeasureText(magTxt, 52) + 12, py + 66, 18, muted);
+        float magFrac = w->magSize > 0 ? ClampF((float)w->ammoInMag / (float)w->magSize, 0, 1) : 0;
+        int bw = pw - 36, bx = px + 18, by = py + 102;
+        DrawRectangle(bx, by, bw, 6, (Color){ 36, 40, 48, 240 });
+        DrawRectangle(bx, by, (int)(bw * magFrac), 6, magCol);
+        DrawText(w->autoFire ? "AUTO" : "SEMI", px + 18, py + 114, 11, muted);
+        const char* magLine = TextFormat("%d ROUND MAG", w->magSize);
+        DrawText(magLine, px + pw - 18 - MeasureText(magLine, 11), py + 114, 11, muted);
     }
 
-    // ESC opens this overlay in multiplayer too; the world keeps running
-    // behind it because the net pump must never stall.
-    DrawText(mp ? "WASD MOVE | SHIFT SPRINT | SPACE JUMP | 1/2/3 WEAPON | R RELOAD | RMB ADS | ESC MENU (LIVE) | F6 SHADOWS"
-                : "WASD MOVE | SHIFT SPRINT | SPACE JUMP | 1/2/3 WEAPON | R RELOAD | RMB ADS | ESC MENU | F6 SHADOWS",
-             20, sh - 32, 15, (Color){ 220, 220, 220, 160 });
-    DrawFPS(sw - 90, 10);
-    DrawText(TextFormat("%.1f ms", GetFrameTime() * 1000.0f), sw - 110, 30, 16, (Color){ 200, 200, 200, 200 });
+    // ---- controls strip ----
+    const char* hint = mp
+        ? "WASD MOVE  SHIFT SPRINT  SPACE JUMP  1/2/3 WEAPON  R RELOAD  RMB ADS  ESC MENU (LIVE)"
+        : "WASD MOVE  SHIFT SPRINT  SPACE JUMP  1/2/3 WEAPON  R RELOAD  RMB ADS  ESC MENU";
+    DrawText(hint, sw / 2 - MeasureText(hint, 12) / 2, sh - 24, 12,
+             (Color){ 190, 195, 205, 120 });
 }
 
 void UI_DrawPauseMenu(bool* paused, bool* shouldQuit, Game* g) {
@@ -111,26 +193,37 @@ void UI_DrawPauseMenu(bool* paused, bool* shouldQuit, Game* g) {
     static int newMapArm = 0;
     static float newMapArmTime = 0.0f;
     static uint32_t newMapSeed = 0;
-    const int rowH = 36;
-    float panelW = 640.0f;
-    float panelH = 92.0f + (float)MR_COUNT * (float)rowH + 30.0f;
-    Rectangle panel = { (sw - panelW) / 2.0f, (sh - panelH) / 2.0f, panelW, panelH };
-    float rowX = panel.x + 24.0f, rowW = panel.width - 48.0f;
-    float rowY0 = panel.y + 84.0f;
 
-    DrawRectangleRec(panel, (Color){ 26, 28, 34, 246 });
-    DrawRectangleLinesEx(panel, 3.0f, (Color){ 95, 100, 112, 255 });
-    const char* title = g->net.active ? "SETTINGS (LIVE)" : "SETTINGS";
-    DrawText(title, (int)(panel.x + (panelW - MeasureText(title, 44)) / 2), (int)panel.y + 26, 44, RAYWHITE);
-    DrawRectangle((int)panel.x + 24, (int)panel.y + 76, (int)panelW - 48, 2, (Color){ 95, 100, 112, 255 });
+    // Two columns of eight rows: SYSTEM on the left (display, audio, lights)
+    // and MATCH on the right (map, AI, resume/quit). Shorter than the old
+    // single 16-row list and easy to scan at 720p.
+    float panelW = 920.0f, panelH = 500.0f;
+    if (panelW > sw - 48.0f) panelW = sw - 48.0f;
+    if (panelH > sh - 40.0f) panelH = sh - 40.0f;
+    Rectangle panel = { (sw - panelW) / 2.0f, (sh - panelH) / 2.0f, panelW, panelH };
+    const int rowH = 40;
+    float colW = (panelW - 56.0f - 24.0f) / 2.0f;
+    float leftX = panel.x + 28.0f;
+    float rightX = leftX + colW + 24.0f;
+    float rowsY = panel.y + 132.0f;
+    Color accent = (Color){ 255, 196, 92, 255 };
+
+    Rectangle rowRects[MR_COUNT];
+    for (int i = 0; i < MR_COUNT; i++) {
+        int col = i / 8, row = i % 8;
+        rowRects[i] = (Rectangle){
+            col ? rightX : leftX,
+            rowsY + (float)row * (float)rowH,
+            colW,
+            (float)rowH - 6.0f
+        };
+    }
 
     // ---- input ----
     Vector2 mouse = GetMousePosition();
     int hoverRow = -1;
-    for (int i = 0; i < MR_COUNT; i++) {
-        Rectangle r = { rowX, rowY0 + (float)i * rowH, rowW, (float)rowH - 4 };
-        if (CheckCollisionPointRec(mouse, r)) hoverRow = i;
-    }
+    for (int i = 0; i < MR_COUNT; i++)
+        if (CheckCollisionPointRec(mouse, rowRects[i])) hoverRow = i;
     bool clicked = IsMouseButtonPressed(MOUSE_BUTTON_LEFT);
     bool activate = IsKeyPressed(KEY_ENTER);
     int act = 0; // -1 / +1 adjustment for the selected value row
@@ -143,7 +236,7 @@ void UI_DrawPauseMenu(bool* paused, bool* shouldQuit, Game* g) {
         if (hoverRow == MR_RESUME || hoverRow == MR_QUIT ||
             hoverRow == MR_NEWMAP || hoverRow == MR_COPYSEED) activate = true;
         else {
-            Rectangle r = { rowX, rowY0 + (float)hoverRow * rowH, rowW, (float)rowH - 4 };
+            Rectangle r = rowRects[hoverRow];
             act = (mouse.x < r.x + r.width * 0.5f) ? -1 : +1;
         }
     }
@@ -258,6 +351,42 @@ void UI_DrawPauseMenu(bool* paused, bool* shouldQuit, Game* g) {
     }
     if (changed) Settings_Save(&g->set, "nga.cfg");
 
+    // ---- frame and header ----
+    DrawRectangleRounded(panel, 0.035f, 12, (Color){ 21, 24, 30, 250 });
+    DrawRectangleRoundedLinesEx(panel, 0.035f, 12, 2.0f, (Color){ 84, 90, 104, 255 });
+    DrawRectangle((int)panel.x + 28, (int)panel.y, (int)panelW - 56, 3, accent);
+
+    const char* overline = g->net.active
+        ? "NGA-STRIKE  //  FIELD MANUAL  //  LIVE"
+        : "NGA-STRIKE  //  FIELD MANUAL";
+    DrawText(overline, (int)panel.x + 28, (int)panel.y + 20, 12,
+             (Color){ 158, 166, 180, 235 });
+    DrawText("SETTINGS", (int)panel.x + 28, (int)panel.y + 34, 40, RAYWHITE);
+    if (g->net.active) {
+        int bx = (int)panel.x + 28 + MeasureText("SETTINGS", 40) + 14;
+        DrawRectangleRounded((Rectangle){ (float)bx, panel.y + 46, 48, 20 }, 0.3f, 8, accent);
+        DrawText("LIVE", bx + 9, (int)panel.y + 50, 12, (Color){ 28, 24, 14, 255 });
+    }
+
+    const char* perf = TextFormat("FPS %d   %.1f MS", GetFPS(), GetFrameTime() * 1000.0f);
+    DrawText(perf, (int)(panel.x + panelW - 28 - MeasureText(perf, 13)), (int)panel.y + 22, 13,
+             (Color){ 158, 170, 186, 220 });
+    char mapLine[96];
+    if (g->world.mode == WORLD_CLASSIC) {
+        snprintf(mapLine, sizeof(mapLine), "MAP  CLASSIC  //  %d BOXES", g->world.boxCount);
+    } else {
+        const char* mn = g->world.mode == WORLD_RANDOM ? "RANDOM 100" : "RANDOM 256";
+        snprintf(mapLine, sizeof(mapLine), "MAP  %s  //  SEED %u", mn, g->world.seed);
+    }
+    DrawText(mapLine, (int)(panel.x + panelW - 28 - MeasureText(mapLine, 12)),
+             (int)panel.y + 44, 12, (Color){ 160, 170, 186, 210 });
+
+    DrawRectangle((int)panel.x + 28, (int)panel.y + 90, (int)panelW - 56, 1,
+                  (Color){ 68, 74, 86, 255 });
+    DrawRectangle((int)panel.x + 28, (int)panel.y + 90, 64, 2, accent);
+    DrawText("01  //  SYSTEM", (int)leftX, (int)panel.y + 104, 13, accent);
+    DrawText("02  //  MATCH", (int)rightX, (int)panel.y + 104, 13, accent);
+
     // ---- draw rows ----
     const char* labels[MR_COUNT] = {
         "RESOLUTION", "FULLSCREEN", "VSYNC", "SHADOWS", "FIELD OF VIEW",
@@ -269,22 +398,32 @@ void UI_DrawPauseMenu(bool* paused, bool* shouldQuit, Game* g) {
     static const char* shadowNames[4] = { "OFF", "LOW", "HIGH", "ULTRA" };
     static const char* worldNames[WORLD_MODE_COUNT] = { "CLASSIC", "RANDOM 100", "RANDOM 256" };
     for (int i = 0; i < MR_COUNT; i++) {
-        Rectangle r = { rowX, rowY0 + (float)i * rowH, rowW, (float)rowH - 4 };
+        Rectangle r = rowRects[i];
         bool selRow = (i == msel);
+        bool hover = (i == hoverRow);
         bool isButton = (i == MR_RESUME || i == MR_QUIT ||
                          i == MR_NEWMAP || i == MR_COPYSEED);
-        Color bg = selRow ? (Color){ 52, 58, 70, 255 } : (Color){ 34, 37, 44, 235 };
+        Color bg = hover ? (Color){ 38, 42, 52, 245 } : (Color){ 30, 33, 40, 238 };
+        if (selRow) bg = (Color){ 52, 58, 70, 255 };
         if (isButton) {
             if (i == MR_QUIT)
-                bg = selRow ? (Color){ 170, 55, 55, 255 } : (Color){ 90, 30, 30, 255 };
+                bg = selRow ? (Color){ 156, 52, 46, 255 } : (Color){ 82, 32, 30, 255 };
             else if (i == MR_NEWMAP)
                 bg = (hostOnly) ? (Color){ 45, 46, 52, 200 }
-                   : (newMapArm ? (Color){ 170, 120, 35, 255 } : (selRow ? (Color){ 120, 92, 40, 255 } : (Color){ 72, 58, 34, 255 }));
+                   : (newMapArm ? (Color){ 168, 120, 35, 255 }
+                                : (selRow ? (Color){ 112, 86, 38, 255 } : (Color){ 64, 52, 32, 255 }));
+            else if (i == MR_COPYSEED)
+                bg = selRow ? (Color){ 44, 76, 104, 255 } : (Color){ 32, 52, 70, 255 };
             else
-                bg = selRow ? (Color){ 70, 140, 90, 255 } : (Color){ 45, 85, 60, 255 };
+                bg = selRow ? (Color){ 44, 92, 62, 255 } : (Color){ 32, 66, 46, 255 };
         }
-        DrawRectangleRec(r, bg);
-        DrawRectangleLinesEx(r, 1.5f, selRow ? (Color){ 130, 200, 150, 255 } : (Color){ 70, 74, 84, 255 });
+        DrawRectangleRounded(r, 0.22f, 8, bg);
+        DrawRectangleRoundedLinesEx(r, 0.22f, 8, selRow ? 1.8f : 1.2f,
+                                    selRow ? accent
+                                           : (hover ? (Color){ 104, 110, 124, 230 }
+                                                    : (Color){ 58, 63, 74, 220 }));
+        if (selRow)
+            DrawRectangle((int)r.x + 6, (int)r.y + 9, 3, (int)r.height - 18, accent);
 
         if (isButton) {
             const char* bl = labels[i];
@@ -299,8 +438,13 @@ void UI_DrawPauseMenu(bool* paused, bool* shouldQuit, Game* g) {
                 else
                     snprintf(copyLabel, sizeof(copyLabel), "COPY MAP SEED - %u", g->world.seed);
                 bl = copyLabel;
+            } else if (i == MR_QUIT) {
+                bc = (Color){ 255, 208, 202, 255 };
+            } else if (i == MR_RESUME) {
+                bc = (Color){ 208, 255, 216, 255 };
             }
-            DrawText(bl, (int)(r.x + (r.width - MeasureText(bl, 24)) / 2), (int)r.y + 5, 24, bc);
+            DrawText(bl, (int)(r.x + (r.width - MeasureText(bl, 20)) / 2),
+                     (int)(r.y + (r.height - 20) / 2), 20, bc);
             continue;
         }
 
@@ -330,19 +474,25 @@ void UI_DrawPauseMenu(bool* paused, bool* shouldQuit, Game* g) {
         case MR_INFIGHT: snprintf(val, sizeof(val), "%s", hostOnly ? "HOST" : (g->set.infighting ? "ON" : "OFF")); break;
         default: val[0] = 0; break;
         }
-        DrawText(labels[i], (int)r.x + 14, (int)r.y + 6, 20, (Color){ 215, 218, 226, 255 });
-        int vw = MeasureText(val, 20);
-        int vx = (int)(r.x + r.width - 92 - vw);
-        Color vc = selRow ? (Color){ 140, 255, 170, 255 } : (Color){ 235, 238, 245, 255 };
-        DrawText(val, vx, (int)r.y + 6, 20, vc);
-        DrawText("<", (int)(r.x + r.width - 84), (int)r.y + 6, 20, selRow ? WHITE : (Color){ 140, 144, 152, 255 });
-        DrawText(">", (int)(r.x + r.width - 34), (int)r.y + 6, 20, selRow ? WHITE : (Color){ 140, 144, 152, 255 });
+        int labelY = (int)(r.y + (r.height - 18) / 2);
+        DrawText(labels[i], (int)r.x + 16, labelY, 18, (Color){ 215, 218, 226, 255 });
+        int vw = MeasureText(val, 18);
+        int valueRight = (int)(r.x + r.width - 96);
+        DrawText(val, valueRight - vw, labelY, 18,
+                 selRow ? (Color){ 255, 209, 132, 255 } : (Color){ 235, 238, 245, 255 });
+        Color arrow = selRow ? (Color){ 255, 209, 132, 255 } : (Color){ 125, 131, 145, 220 };
+        DrawText("<", (int)(r.x + r.width - 84), labelY, 18, arrow);
+        DrawText(">", (int)(r.x + r.width - 26), labelY, 18, arrow);
     }
 
+    // ---- footer ----
     DrawText("UP/DOWN SELECT   LEFT/RIGHT CHANGE   ENTER ACTIVATE   ESC RESUME",
-             (int)panel.x + 24, (int)(panel.y + panelH - 22), 15, (Color){ 170, 175, 185, 230 });
-    DrawText(TextFormat("FPS %d", GetFPS()), (int)(panel.x + panelW - 150), (int)panel.y + 16, 16,
-             (Color){ 160, 200, 160, 230 });
+             (int)panel.x + 28, (int)(panel.y + panelH - 27), 13,
+             (Color){ 168, 175, 188, 225 });
+    const char* state = g->net.active ? "WORLD LIVE" : "PAUSED";
+    DrawText(state, (int)(panel.x + panelW - 28 - MeasureText(state, 12)),
+             (int)(panel.y + panelH - 26), 12,
+             g->net.active ? accent : (Color){ 150, 220, 160, 235 });
 }
 
 void UI_DrawHeadshotBanner(float timer, int streak, int totalHeadshots) {
