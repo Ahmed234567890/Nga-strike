@@ -64,7 +64,7 @@ Documentation rules live in [`AGENTS.md`](AGENTS.md).
   removed before rebuilding the release binaries. Xephyr logs the missing
   audio device (all sounds fall back there), so the MP3 path was verified by
   `LoadSoundSafe` file loading in the log, not by listening in Xephyr.
-  Commit: pending.
+  Commit: `32c3433`.
 
 ### Random-city generation: office blocks, landmarks and interior mass
 
