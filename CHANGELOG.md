@@ -96,6 +96,7 @@ Documentation rules live in [`AGENTS.md`](AGENTS.md).
   timing was checked by holding keys and sampling screenshots rather than
   frame-perfect capture.
 - Local `nga.cfg` remains uncommitted.
+- Committed as `3a6602c` and pushed to `main`.
 
 ## 2026-12-12
 
