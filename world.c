@@ -341,8 +341,12 @@ static bool CoverCandidateOk(const WorldMap* map, const Box* cand, int n,
             float gap = 0.65f;
             if (BoxesOverlapExpanded(cand[i], map->boxes[j], gap)) return false;
         }
+        // Site plans deliberately stack and attach pieces (roof lips, canopies,
+        // rooftop units). Exact contact is not an intersection, and 24-bit
+        // float rounding can turn a shared face into a 1e-7 m "overlap", so
+        // allow a small negative tolerance for intra-plan checks.
         for (int j = i + 1; j < n; j++) {
-            if (BoxesOverlapExpanded(cand[i], cand[j], 0.0f)) return false;
+            if (BoxesOverlapExpanded(cand[i], cand[j], -0.02f)) return false;
         }
     }
     return true;
@@ -368,7 +372,7 @@ typedef struct {
 } CityLayout;
 
 typedef struct {
-    Box boxes[30];
+    Box boxes[40];
     int n;
     Vector3 gates[8];
     int gateCount;
@@ -747,6 +751,117 @@ static void SiteConstruction(SitePlan* s, Vector3 c, float H, bool large) {
     SiteLoot(s, (Vector3){ c.x + hx * 0.35f, 0.0f, c.z + hz * 0.42f });
 }
 
+// Solid mid-rise office block. Most old sites were walled yards with an empty
+// middle; this kind gives the skyline a real building mass, a forecourt with
+// planters/crates, and a hard piece of cover that can be fought around.
+static void SiteBlock(SitePlan* s, Vector3 c, float H, bool large) {
+    Color facades[4] = {
+        { 132, 126, 116, 255 }, { 112, 120, 126, 255 },
+        { 146, 132, 112, 255 }, { 120, 112, 104, 255 },
+    };
+    Color facade = facades[RngI(0, 3)];
+    Color trim = (Color){ 78, 80, 84, 255 };
+    Color steel = (Color){ 94, 100, 106, 255 };
+    Color planter = (Color){ 104, 96, 80, 255 };
+    float hx = large ? H * 0.46f : H * 0.50f;
+    float hz = large ? H * 0.38f : H * 0.43f;
+    float bh = large ? RngF(7.5f, 11.0f) : RngF(5.5f, 7.5f);
+    float ox = (large ? H * 0.20f : H * 0.18f) * ((RngI(0, 1) != 0) ? 1.0f : -1.0f);
+    float oz = (large ? H * 0.12f : H * 0.10f) * ((RngI(0, 1) != 0) ? 1.0f : -1.0f);
+    Vector3 bc = { c.x + ox, 0.0f, c.z + oz };
+
+    SiteAdd(s, (Vector3){ bc.x, bh, bc.z }, (Vector3){ hx, bh, hz }, facade);
+    // Roof lip, stair core, plant units and antenna. All touch instead of
+    // overlapping, so CoverCandidateOk's strict overlap test stays happy.
+    float roof = bh * 2.0f;
+    SiteAdd(s, (Vector3){ bc.x, roof + 0.10f, bc.z },
+            (Vector3){ hx + 0.12f, 0.10f, hz + 0.12f }, trim);
+    SiteAdd(s, (Vector3){ bc.x + hx * 0.42f, roof + 0.20f + 0.55f, bc.z - hz * 0.20f },
+            (Vector3){ 0.75f, 0.55f, 0.85f }, steel);
+    SiteAdd(s, (Vector3){ bc.x - hx * 0.30f, roof + 0.20f + 0.62f, bc.z + hz * 0.32f },
+            (Vector3){ 0.55f, 0.62f, 0.55f }, steel);
+    SiteAdd(s, (Vector3){ bc.x, roof + 0.20f + 1.55f, bc.z },
+            (Vector3){ 0.07f, 1.55f, 0.07f }, trim);
+
+    // Entrance canopy faces the open forecourt. The renderer paints ground
+    // floor doors on the broad faces, so this reads as the staff entrance.
+    float doorSide = (ox >= 0.0f) ? -1.0f : 1.0f;
+    SiteAdd(s, (Vector3){ bc.x + doorSide * (hx + 0.62f), 2.55f, bc.z },
+            (Vector3){ 0.62f, 0.11f, hz * 0.42f }, trim);
+
+    // Forecourt furniture. Keep the centre walkable and leave a gap to the
+    // canopy so the entrance never becomes a dead end.
+    float fx = bc.x + doorSide * (hx + 2.10f);
+    SiteAdd(s, (Vector3){ fx, 0.42f, bc.z - hz * 0.72f },
+            (Vector3){ 0.55f, 0.42f, 0.55f }, planter);
+    SiteAdd(s, (Vector3){ fx, 0.42f, bc.z + hz * 0.72f },
+            (Vector3){ 0.55f, 0.42f, 0.55f }, planter);
+    SiteWallZ(s, fx + doorSide * 0.85f, bc.z - hz * 0.30f,
+              bc.z + hz * 0.30f, 0.30f, 0.72f, facade);
+    // Crates sit against the rear face, fully outside the footprint. The old
+    // 0.90*hz offset buried their inner half inside the building, which made
+    // every office-block plan fail the self-overlap test.
+    SiteCrateStack(s, (Vector3){ bc.x - ox * 0.30f, 0.0f,
+                                bc.z - hz - 0.85f }, true,
+                   (Color){ 118, 80, 48, 255 });
+    SiteLoot(s, (Vector3){ fx - doorSide * 0.55f, 0.0f, bc.z });
+    // Outside the rear face: 0.92*hz sat inside the building footprint, so
+    // this loot slot was always rejected.
+    SiteLoot(s, (Vector3){ bc.x + ox * 0.15f, 0.0f, bc.z + hz + 0.95f });
+}
+
+// Landmark monument: stepped tower in an open plaza. Used as the centre site
+// on the small city and as a roundabout monument at the central intersection
+// of the 256 map, giving players a fixed orientation point.
+static void SiteLandmark(SitePlan* s, Vector3 c, float H, bool large) {
+    Color stone = (Color){ 143, 137, 124, 255 };
+    Color stone2 = (Color){ 164, 156, 140, 255 };
+    Color metal = (Color){ 86, 92, 98, 255 };
+    Color hedge = (Color){ 72, 106, 66, 255 };
+    Color wood = (Color){ 108, 78, 50, 255 };
+    float k = large ? 1.32f : 1.0f;
+    float baseHalf = H * 0.27f * k;
+    float lowerH = H * 0.18f * k;
+    float midHalf = baseHalf * 0.62f;
+    float midH = H * 0.44f * k;
+    float topHalf = baseHalf * 0.30f;
+    float topH = H * 0.25f * k;
+    float bottom = 0.0f;
+    SiteAdd(s, (Vector3){ c.x, bottom + lowerH, c.z },
+            (Vector3){ baseHalf, lowerH, baseHalf }, stone);
+    bottom += lowerH * 2.0f + 0.01f;
+    SiteAdd(s, (Vector3){ c.x, bottom + midH, c.z },
+            (Vector3){ midHalf, midH, midHalf }, stone2);
+    bottom += midH * 2.0f + 0.01f;
+    SiteAdd(s, (Vector3){ c.x, bottom + topH, c.z },
+            (Vector3){ topHalf, topH, topHalf }, stone);
+    bottom += topH * 2.0f + 0.01f;
+    float antH = large ? 2.2f : 1.6f;
+    SiteAdd(s, (Vector3){ c.x, bottom + antH, c.z },
+            (Vector3){ 0.07f, antH, 0.07f }, metal);
+    bottom += antH * 2.0f + 0.01f;
+    SiteAdd(s, (Vector3){ c.x, bottom + 0.20f, c.z },
+            (Vector3){ 0.20f, 0.20f, 0.20f }, (Color){ 190, 70, 54, 255 });
+
+    // Low, non-blocking plaza furniture at the diagonals. The monument base
+    // itself is the hard cover; the planters soften the silhouette.
+    float ring = H * 0.62f;
+    for (int sx = -1; sx <= 1; sx += 2) {
+        for (int sz = -1; sz <= 1; sz += 2) {
+            SiteAdd(s, (Vector3){ c.x + sx * ring, 0.46f, c.z + sz * ring },
+                    (Vector3){ 0.72f, 0.46f, 0.72f }, hedge);
+        }
+    }
+    for (int sx = -1; sx <= 1; sx += 2) {
+        SiteAdd(s, (Vector3){ c.x + sx * ring * 0.72f, 0.30f, c.z },
+                (Vector3){ 0.38f, 0.30f, 0.78f }, wood);
+        SiteAdd(s, (Vector3){ c.x, 0.30f, c.z + sx * ring * 0.72f },
+                (Vector3){ 0.78f, 0.30f, 0.38f }, wood);
+    }
+    SiteLoot(s, (Vector3){ c.x + ring * 0.90f, 0.0f, c.z + ring * 0.30f });
+    SiteLoot(s, (Vector3){ c.x - ring * 0.30f, 0.0f, c.z - ring * 0.90f });
+}
+
 static void SiteCompact(SitePlan* s, Vector3 c, float H) {
     Color stone = (Color){ 138, 136, 128, 255 };
     Color green = (Color){ 76, 112, 70, 255 };
@@ -762,16 +877,55 @@ static void SiteCompact(SitePlan* s, Vector3 c, float H) {
     SiteLoot(s, (Vector3){ c.x - r, 0.0f, c.z });
 }
 
+// The 256 map uses 46 m superblocks. One perimeter site leaves a huge empty
+// yard in the middle, so give each large block two or three solid mid-rise
+// buildings at the diagonals. They are added only when clear of the site plan,
+// keeping the existing gate/cover geometry intact and the layout deterministic.
+static void SiteFillBlock(SitePlan* s, Vector3 c, float H) {
+    if (H < 16.0f) return;
+    Color facades[4] = {
+        { 128, 120, 108, 255 }, { 114, 120, 122, 255 },
+        { 140, 128, 110, 255 }, { 118, 112, 106, 255 },
+    };
+    Color steel = (Color){ 88, 94, 100, 255 };
+    Vector3 spots[4] = {
+        { c.x - H * 0.55f, 0.0f, c.z - H * 0.55f },
+        { c.x + H * 0.55f, 0.0f, c.z + H * 0.55f },
+        { c.x + H * 0.55f, 0.0f, c.z - H * 0.55f },
+        { c.x - H * 0.55f, 0.0f, c.z + H * 0.55f },
+    };
+    int start = RngI(0, 3);
+    int built = 0;
+    for (int i = 0; i < 4 && built < 3; i++) {
+        Vector3 p = spots[(start + i) & 3];
+        float w = RngF(5.4f, 8.2f);
+        float d = RngF(5.4f, 8.2f);
+        float h = RngF(5.0f, 9.4f);
+        Box b = { { p.x, h, p.z }, { w * 0.5f, h, d * 0.5f },
+                  facades[RngI(0, 3)] };
+        bool clear = true;
+        for (int k = 0; k < s->n && clear; k++)
+            if (BoxesOverlapExpanded(b, s->boxes[k], 0.35f)) clear = false;
+        if (!clear) continue;
+        SiteAdd(s, b.center, b.halfExtents, b.color);
+        // A rooftop unit breaks the flat skyline and reads at street level.
+        SiteAdd(s, (Vector3){ p.x + w * 0.18f, h * 2.0f + 0.57f, p.z - d * 0.14f },
+                (Vector3){ 0.75f, 0.55f, 0.85f }, steel);
+        built++;
+    }
+}
+
 static int SiteKindFor(bool large, int prev) {
-    static const unsigned char tableLarge[16] = {
-        0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 5, 5, 6, 6, 7, 7,
+    static const unsigned char tableLarge[18] = {
+        0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 5, 5, 6, 6, 7, 7, 9, 9,
     };
-    static const unsigned char tableSmall[16] = {
-        0, 0, 0, 1, 2, 2, 2, 3, 3, 4, 4, 5, 5, 5, 6, 7,
+    static const unsigned char tableSmall[18] = {
+        0, 0, 0, 1, 2, 2, 2, 3, 3, 4, 4, 5, 5, 5, 6, 7, 9, 9,
     };
-    int kind = large ? tableLarge[RngI(0, 15)] : tableSmall[RngI(0, 15)];
+    int kind = large ? tableLarge[RngI(0, 17)] : tableSmall[RngI(0, 17)];
     if (kind == prev && RngI(0, 99) < 70) {
-        kind = (kind + 1 + RngI(0, 6)) % 8;
+        kind = (kind + 1 + RngI(0, 6)) % 10;
+        if (kind == 8) kind = 9; // 8 is the compact fallback, not a block kind
     }
     return kind;
 }
@@ -787,8 +941,11 @@ static void BuildSite(SitePlan* s, Vector3 c, float H, int kind, bool large) {
         case 5: SitePlaza(s, c, H, large); break;
         case 6: SiteMarket(s, c, H, large); break;
         case 7: SiteConstruction(s, c, H, large); break;
+        case 9: SiteBlock(s, c, H, large); break;
+        case 10: SiteLandmark(s, c, H, large); break;
         default: SiteCompact(s, c, H); break;
     }
+    if (large) SiteFillBlock(s, c, H);
 }
 
 // ---- road-side furniture --------------------------------------------------
@@ -809,9 +966,10 @@ static int CollectCurbSpots(const WorldMap* map, const CityLayout* city,
     float lo = -map->limit + 10.0f;
     float hi = map->limit - 10.0f;
     float clear = city->roadHalf + 4.2f;
+    float curbOffset = city->roadHalf + 0.20f;
     for (int r = 0; r < rn; r++) {
         for (int side = -1; side <= 1; side += 2) {
-            float px = roads[r] + (float)side * (city->roadHalf - 1.0f);
+            float px = roads[r] + (float)side * curbOffset;
             for (float z = lo; z <= hi; z += step) {
                 bool near = false;
                 for (int k = 0; k < rn; k++) {
@@ -819,7 +977,7 @@ static int CollectCurbSpots(const WorldMap* map, const CityLayout* city,
                 }
                 if (!near) CurbAdd(out, &n, cap, px, z, 1);
             }
-            float pz = roads[r] + (float)side * (city->roadHalf - 1.0f);
+            float pz = roads[r] + (float)side * curbOffset;
             for (float x = lo; x <= hi; x += step) {
                 bool near = false;
                 for (int k = 0; k < rn; k++) {
@@ -830,10 +988,12 @@ static int CollectCurbSpots(const WorldMap* map, const CityLayout* city,
         }
     }
     // A perimeter road ring makes the outermost blocks read as a real city
-    // edge rather than a wall sitting directly behind the buildings.
+    // edge rather than a wall sitting directly behind the buildings. Curb
+    // furniture sits on the block side of that ring, not in the traffic lane.
     float edge = city->edgeRoad;
+    float edgeCurb = edge - 3.5f - 0.20f;
     for (int sx = -1; sx <= 1; sx += 2) {
-        float px = (float)sx * edge - (float)sx * 1.0f;
+        float px = (float)sx * edgeCurb;
         for (float z = lo; z <= hi; z += step) {
             bool near = false;
             for (int k = 0; k < rn; k++) {
@@ -843,7 +1003,7 @@ static int CollectCurbSpots(const WorldMap* map, const CityLayout* city,
         }
     }
     for (int sz = -1; sz <= 1; sz += 2) {
-        float pz = (float)sz * edge - (float)sz * 1.0f;
+        float pz = (float)sz * edgeCurb;
         for (float x = lo; x <= hi; x += step) {
             bool near = false;
             for (int k = 0; k < rn; k++) {
@@ -854,6 +1014,8 @@ static int CollectCurbSpots(const WorldMap* map, const CityLayout* city,
     }
     return n;
 }
+
+static const Color C_CITY_PLANTER = { 102, 82, 60, 255 };
 
 static int BuildStreetProp(Box* out, CurbSpot spot, int type) {
     Color concrete2 = (Color){ 146, 140, 129, 255 };
@@ -903,10 +1065,15 @@ static int BuildStreetProp(Box* out, CurbSpot spot, int type) {
         out[n++] = (Box){ { spot.p.x, 0.32f, spot.p.z },
                          { az ? 0.42f : 1.35f, 0.32f, az ? 1.35f : 0.42f },
                          (Color){ 122, 110, 82, 255 } };
-    } else {
+    } else if (type == 5) {
         out[n++] = (Box){ { spot.p.x, 0.62f, spot.p.z },
                          { az ? 0.38f : 1.8f, 0.62f, az ? 1.8f : 0.38f },
                          red };
+    } else {
+        // Tree planter: the renderer grows a trunk/canopy from this marker
+        // box, so sidewalk greenery still casts a collision footprint.
+        out[n++] = (Box){ { spot.p.x, 0.25f, spot.p.z },
+                         { 0.55f, 0.25f, 0.55f }, C_CITY_PLANTER };
     }
     return n;
 }
@@ -934,11 +1101,13 @@ static int GenerateSites(WorldMap* map, const CityLayout* city,
             float jitter = city->large ? 0.9f : 0.35f;
             Vector3 c = { city->coords[gx] + RngF(-jitter, jitter), 0.0f,
                           city->coords[gz] + RngF(-jitter, jitter) };
-            int kind = SiteKindFor(city->large, prevKind);
+            bool centreSite = !city->large && gx == grid / 2 && gz == grid / 2;
+            int kind = centreSite ? 10 : SiteKindFor(city->large, prevKind);
             bool done = false;
             for (int attempt = 0; attempt < 4 && !done; attempt++) {
                 SitePlan plan;
-                int useKind = (attempt == 0) ? kind : (kind + attempt * 2 + 1) % 8;
+                int useKind = (attempt == 0) ? kind : (kind + attempt * 2 + 1) % 10;
+                if (useKind == 8) useKind = 9;
                 BuildSite(&plan, c, city->siteHalf, useKind, city->large);
                 if (plan.n < 2) continue;
                 if (!CoverCandidateOk(map, plan.boxes, plan.n, zones, *zoneCount)) continue;
@@ -966,8 +1135,7 @@ static int GenerateSites(WorldMap* map, const CityLayout* city,
             if (!done) {
                 SitePlan plan;
                 BuildSite(&plan, c, city->siteHalf, 8, city->large);
-                if (plan.n >= 2 && CoverCandidateOk(map, plan.boxes, plan.n, zones, *zoneCount)) {
-                    for (int i = 0; i < plan.n; i++) AddBox(map, plan.boxes[i]);
+                if (plan.n >= 2 && CoverCandidateOk(map, plan.boxes, plan.n, zones, *zoneCount)) {                    for (int i = 0; i < plan.n; i++) AddBox(map, plan.boxes[i]);
                     for (int i = 0; i < plan.lootCount && *siteLootCount < lootCap; i++) {
                         if (OpenSpot(map, plan.loot[i], 0.32f, zones, *zoneCount, 0.45f)) {
                             siteLoot[*siteLootCount] = plan.loot[i];
@@ -986,10 +1154,10 @@ static int GenerateSites(WorldMap* map, const CityLayout* city,
 static void GenerateStreetProps(WorldMap* map, const CityLayout* city,
                                 const ReservedSpot* zones, int zoneCount,
                                 CurbSpot* curbs, int curbCount) {
-    int target = city->large ? 30 : 14;
+    int target = city->large ? 42 : 22;
     int placed = 0;
     for (int i = 0; i < curbCount && placed < target; i++) {
-        int type = RngI(0, 4);
+        int type = RngI(0, 6);
         Box cand[4];
         int n = BuildStreetProp(cand, curbs[i], type);
         if (!CoverCandidateOk(map, cand, n, zones, zoneCount)) continue;
@@ -1133,19 +1301,64 @@ static void PlacePickups(WorldMap* map, const CityLayout* city,
     }
 }
 
-static void SafeOpenFallback(WorldMap* map, const ReservedSpot* zones, int zoneCount) {
-    map->boxCount = 4;
-    const int pieces = 14;
-    for (int i = 0; i < pieces; i++) {
-        float a = (float)i * (2.0f * PI / (float)pieces) + 0.17f;
-        float r = map->limit * (0.34f + 0.10f * (float)(i & 1));
-        CurbSpot spot;
-        spot.p = (Vector3){ cosf(a) * r, 0.0f, sinf(a) * r };
-        spot.alongZ = (i & 1);
+static void SafeOpenFallback(WorldMap* map, const ReservedSpot* zonesIn, int zoneCountIn) {
+    // Rebuild a deliberately simple but real arena. The retry loop almost
+    // always finds a connected city, but if it doesn't we must not leave the
+    // half-built site metadata, loot and lamps from the failed attempt behind.
+    ReservedSpot zones[128];
+    int zoneCount = zoneCountIn < 128 ? zoneCountIn : 128;
+    memcpy(zones, zonesIn, sizeof(ReservedSpot) * (size_t)zoneCount);
+    map->boxCount = 4; // sealed boundary walls are always the first four boxes
+    map->barrelCount = 0;
+    map->pickupCount = 0;
+    map->streetLampCount = 0;
+    map->accentLampCount = 0;
+    for (int i = 0; i < map->siteCount; i++) map->siteKinds[i] = 8;
+
+    // Two loose rings of street cover, never a closed wall.
+    for (int i = 0; i < 18; i++) {
+        float a = (float)i * (2.0f * PI / 18.0f) + 0.31f;
+        float r = map->limit * (0.34f + 0.11f * (float)(i % 3));
+        CurbSpot spot = { { cosf(a) * r, 0.0f, sinf(a) * r }, (i & 1) };
         Box cand[4];
-        int n = BuildStreetProp(cand, spot, (i % 3 == 0) ? 3 : ((i % 3 == 1) ? 1 : 4));
+        int n = BuildStreetProp(cand, spot, i % 7);
         if (!CoverCandidateOk(map, cand, n, zones, zoneCount)) continue;
         for (int k = 0; k < n; k++) AddBox(map, cand[k]);
+    }
+
+    // Lamps on a wide ring so the fallback still reads as a lit arena.
+    for (int i = 0; i < 24 && map->streetLampCount < WORLD_MAX_STREET_LAMPS; i++) {
+        float a = (float)i * (2.0f * PI / 24.0f) + 0.17f;
+        float r = map->limit * 0.60f;
+        Vector3 p = { cosf(a) * r, 0.0f, sinf(a) * r };
+        if (!OpenSpot(map, p, 0.30f, zones, zoneCount, 1.2f)) continue;
+        int id = map->streetLampCount;
+        map->streetLamps[id] = (Vector3){ p.x, 4.6f, p.z };
+        map->streetLampCount++;
+        Reserve(zones, &zoneCount, p, 1.4f);
+    }
+
+    // Barrels and pickups spread around the open middle.
+    for (int i = 0; i < 90 && map->barrelCount < MAX_BARRELS; i++) {
+        float a = (float)i * 2.3999632f;
+        float r = map->limit * (0.22f + 0.42f * (float)((i * 7) % 11) / 11.0f);
+        Vector3 p = { cosf(a) * r, 0.0f, sinf(a) * r };
+        if (!OpenSpot(map, p, 0.48f, zones, zoneCount, 1.2f)) continue;
+        map->barrelSpots[map->barrelCount++] = p;
+        Reserve(zones, &zoneCount, p, 2.4f);
+    }
+    int targetPickups = (map->mode == WORLD_RANDOM_256) ? 20 : 8;
+    for (int i = 0; i < 240 && map->pickupCount < targetPickups; i++) {
+        float a = (float)i * 2.3999632f + 0.7f;
+        float r = map->limit * (0.18f + 0.60f * (float)((i * 5) % 13) / 13.0f);
+        Vector3 p = { cosf(a) * r, 0.0f, sinf(a) * r };
+        if (!OpenSpot(map, p, 0.35f, zones, zoneCount, 1.2f)) continue;
+        p.y = 1.0f;
+        map->pickupSpots[map->pickupCount] = p;
+        map->pickupTypes[map->pickupCount] =
+            ((i % 4) == 0) ? PICKUP_HEALTH : PICKUP_AMMO;
+        map->pickupCount++;
+        Reserve(zones, &zoneCount, p, 2.3f);
     }
 }
 
@@ -1214,6 +1427,15 @@ static void AddRandomDecor(WorldMap* map) {
     }
 }
 
+static void RotateSpawnSet(Vector3* spawns, int count, uint32_t seed) {
+    if (count <= 1) return;
+    int rot = (int)(seed % (uint32_t)count);
+    Vector3 tmp[8];
+    if (count > 8) count = 8;
+    for (int i = 0; i < count; i++) tmp[i] = spawns[(i + rot) % count];
+    for (int i = 0; i < count; i++) spawns[i] = tmp[i];
+}
+
 static void World_Random_Attempt(WorldMap* map, WorldMode mode, uint32_t seed, int retry) {
     memset(map, 0, sizeof(*map));
     map->mode = mode;
@@ -1244,9 +1466,10 @@ static void World_Random_Attempt(WorldMap* map, WorldMode mode, uint32_t seed, i
         };
         for (int i = 0; i < WORLD_MAX_PLAYER_SPAWNS; i++) map->playerSpawns[i] = players[i];
         Vector3 enemies[MAX_ENEMIES] = {
-            { -64, 0.9f, -32 }, { 64, 0.9f, 32 }, { 32, 0.9f, -64 },
-            { -32, 0.9f, 64 }, { 0, 0.9f, 0 }, { 0, 0.9f, 96 },
+            { -64, 0.9f, 0 }, { 64, 0.9f, 0 }, { 0, 0.9f, -64 },
+            { 0, 0.9f, 64 }, { -32, 0.9f, -32 }, { 32, 0.9f, 32 },
         };
+        RotateSpawnSet(enemies, MAX_ENEMIES, map->seed);
         for (int i = 0; i < MAX_ENEMIES; i++) map->enemySpawns[i] = enemies[i];
     } else {
         Vector3 players[WORLD_MAX_PLAYER_SPAWNS] = {
@@ -1257,6 +1480,7 @@ static void World_Random_Attempt(WorldMap* map, WorldMode mode, uint32_t seed, i
             { -15, 0.9f, -30 }, { 15, 0.9f, 30 }, { 30, 0.9f, 15 },
             { -30, 0.9f, -15 }, { 15, 0.9f, -15 }, { -15, 0.9f, 15 },
         };
+        RotateSpawnSet(enemies, MAX_ENEMIES, map->seed);
         for (int i = 0; i < MAX_ENEMIES; i++) map->enemySpawns[i] = enemies[i];
     }
     map->enemySpawnCount = MAX_ENEMIES;
@@ -1274,6 +1498,17 @@ static void World_Random_Attempt(WorldMap* map, WorldMode mode, uint32_t seed, i
 
     Vector3 siteLoot[WORLD_MAX_SITES * 2];
     int siteLootCount = 0;
+
+    // The 4x4 city has no centre block, so the landmark sits in the central
+    // intersection as a roundabout monument: fixed orientation point, hard
+    // cover at the hottest crossing, and 5 m of road left on every side.
+    if (mode == WORLD_RANDOM_256) {
+        SitePlan landmark;
+        BuildSite(&landmark, (Vector3){ 0, 0, 0 }, 9.0f, 10, true);
+        for (int i = 0; i < landmark.n; i++) AddBox(map, landmark.boxes[i]);
+        Reserve(zones, &zc, (Vector3){ 0, 0, 0 }, 5.8f);
+    }
+
     int sites = GenerateSites(map, &city, zones, &zc, siteLoot, &siteLootCount,
                               (int)(sizeof(siteLoot) / sizeof(siteLoot[0])));
     GenerateStreetProps(map, &city, zones, zc, curbs, curbCount);
@@ -1519,7 +1754,10 @@ static bool NavSegmentClear(const WorldMap* map, Vector3 a, Vector3 b) {
     float dx = b.x - a.x, dz = b.z - a.z;
     float dist = sqrtf(dx * dx + dz * dz);
     int steps = (int)(dist / (map->navCell * 0.35f)) + 1;
-    for (int i = 1; i < steps; i++) {
+    // Include the endpoint: a target can sit in a blocked clearance cell even
+    // when it is not inside a collision box. Treating it as clear because the
+    // endpoint sample was skipped makes nav paths end inside occupied cells.
+    for (int i = 1; i <= steps; i++) {
         float t = (float)i / (float)steps;
         int cx, cz;
         NavWorldToCell(map, (Vector3){ a.x + dx * t, 0.9f, a.z + dz * t }, &cx, &cz);
@@ -1695,6 +1933,88 @@ float World_GroundHeightAt(float x, float z, const Box* boxes, int count) {
 // Opaque box with CPU sun shading. No transparent planes here (fixes
 // flicker). Distance fog moved to the shadow-lit shader (per-pixel, matches
 // barrels/enemies/pickups now that the whole lit group shares it).
+static uint32_t BoxHash(const Box* b, uint32_t salt) {
+    uint32_t h = 2166136261u ^ salt;
+    uint32_t v;
+    memcpy(&v, &b->center.x, sizeof(v)); h = (h ^ v) * 16777619u;
+    memcpy(&v, &b->center.y, sizeof(v)); h = (h ^ v) * 16777619u;
+    memcpy(&v, &b->center.z, sizeof(v)); h = (h ^ v) * 16777619u;
+    memcpy(&v, &b->halfExtents.x, sizeof(v)); h = (h ^ v) * 16777619u;
+    memcpy(&v, &b->halfExtents.z, sizeof(v)); h = (h ^ v) * 16777619u;
+    return h;
+}
+
+static void DrawWindowGrid(const Box* b) {
+    Vector3 size = { b->halfExtents.x * 2.0f, b->halfExtents.y * 2.0f,
+                     b->halfExtents.z * 2.0f };
+    if (size.y < 3.6f) return;
+    float bottom = b->center.y - b->halfExtents.y;
+    float top = b->center.y + b->halfExtents.y;
+    float yLo = bottom + 1.8f;
+    float yHi = top - 0.8f;
+    if (yHi < yLo) yHi = yLo;
+    int rows = (int)((yHi - yLo) / 2.0f) + 1;
+    if (rows < 1) rows = 1;
+    if (rows > 8) rows = 8;
+
+    // Two broad faces (normal X) span Z. Two broad faces (normal Z) span X.
+    // Thin walls only draw on their wide face; solid blocks get all four.
+    for (int axis = 0; axis < 2; axis++) {
+        float faceWidth = axis == 0 ? size.z : size.x;
+        if (faceWidth < 1.35f) continue;
+        int cols = (int)(faceWidth / 1.9f);
+        if (cols < 1) cols = 1;
+        if (cols > 8) cols = 8;
+        float lo = -faceWidth * 0.5f + 0.7f;
+        float hi = faceWidth * 0.5f - 0.7f;
+        if (hi < lo) { lo = 0.0f; hi = 0.0f; }
+        for (int side = -1; side <= 1; side += 2) {
+            float plane = (axis == 0 ? b->center.x + side * (b->halfExtents.x + 0.025f)
+                                     : b->center.z + side * (b->halfExtents.z + 0.025f));
+            for (int r = 0; r < rows; r++) {
+                float y = (rows == 1) ? (yLo + yHi) * 0.5f
+                                      : yLo + (yHi - yLo) * (float)r / (float)(rows - 1);
+                for (int c = 0; c < cols; c++) {
+                    float u = (cols == 1) ? (lo + hi) * 0.5f
+                                          : lo + (hi - lo) * (float)c / (float)(cols - 1);
+                    uint32_t h = BoxHash(b, (uint32_t)(axis * 2 + (side > 0)) * 977u +
+                                            (uint32_t)(r * 31 + c * 7) + 3u);
+                    Color glass;
+                    unsigned m = h % 12u;
+                    if (m < 2u) glass = (Color){ 224, 190, 118, 255 };
+                    else if (m < 9u) glass = (Color){ 118, 154, 184, 255 };
+                    else glass = (Color){ 31, 42, 54, 255 };
+                    Vector3 frame = axis == 0
+                        ? (Vector3){ plane, y, b->center.z + u }
+                        : (Vector3){ b->center.x + u, y, plane };
+                    Vector3 fs = axis == 0 ? (Vector3){ 0.045f, 1.02f, 0.82f }
+                                           : (Vector3){ 0.82f, 1.02f, 0.045f };
+                    Vector3 gs = axis == 0 ? (Vector3){ 0.055f, 0.78f, 0.60f }
+                                           : (Vector3){ 0.60f, 0.78f, 0.055f };
+                    DrawCube(frame, fs.x, fs.y, fs.z, (Color){ 26, 29, 33, 255 });
+                    Vector3 gp = frame;
+                    if (axis == 0) gp.x += (float)side * 0.006f;
+                    else gp.z += (float)side * 0.006f;
+                    DrawCube(gp, gs.x, gs.y, gs.z, glass);
+                }
+            }
+        }
+    }
+
+    // Ground-floor door on the two broad X faces of a solid building. The
+    // office site's canopy sits over one of them; both read as entrances.
+    if (size.y > 5.5f && size.x > 2.5f && size.z > 2.5f) {
+        for (int side = -1; side <= 1; side += 2) {
+            DrawCube((Vector3){ b->center.x + side * (b->halfExtents.x + 0.02f),
+                                bottom + 1.20f, b->center.z },
+                     0.06f, 2.40f, 1.30f, (Color){ 22, 24, 27, 255 });
+            DrawCube((Vector3){ b->center.x + side * (b->halfExtents.x + 0.035f),
+                                bottom + 2.32f, b->center.z },
+                     0.05f, 0.10f, 1.55f, (Color){ 168, 158, 138, 255 });
+        }
+    }
+}
+
 static void DrawBoxEnhanced(Box b, Vector3 camPos) {
     (void)camPos;
     Vector3 size = { b.halfExtents.x * 2.0f, b.halfExtents.y * 2.0f, b.halfExtents.z * 2.0f };
@@ -1729,35 +2049,28 @@ static void DrawBoxEnhanced(Box b, Vector3 camPos) {
                                         b.center.z + b.halfExtents.z + 0.02f }, 0.028f, 6, 5,
                              (Color){ 40, 26, 14, 255 });
     }
-    if (isWall && size.y > 3.5f && (size.x > 3.0f || size.z > 3.0f)) {
-        bool alongX = size.x >= size.z;
-        for (int k = -1; k <= 1; k += 2) {
-            Vector3 wp = alongX
-                ? (Vector3){ b.center.x + k * size.x * 0.25f, b.center.y + 0.4f,
-                             b.center.z + b.halfExtents.z + 0.03f }
-                : (Vector3){ b.center.x + b.halfExtents.x + 0.03f, b.center.y + 0.4f,
-                             b.center.z + k * size.z * 0.25f };
-            if (alongX) {
-                DrawCube(wp, 0.92f, 0.92f, 0.04f, (Color){ 25, 35, 50, 255 });
-                DrawCube((Vector3){ wp.x, wp.y, wp.z + 0.022f }, 0.78f, 0.78f, 0.02f,
-                         (Color){ 150, 190, 215, 255 });
-                DrawCube((Vector3){ wp.x, wp.y, wp.z + 0.032f }, 0.07f, 0.78f, 0.02f,
-                         (Color){ 60, 36, 20, 255 });
-                DrawCube((Vector3){ wp.x, wp.y, wp.z + 0.032f }, 0.78f, 0.07f, 0.02f,
-                         (Color){ 60, 36, 20, 255 });
-            } else {
-                DrawCube(wp, 0.04f, 0.92f, 0.92f, (Color){ 25, 35, 50, 255 });
-                DrawCube((Vector3){ wp.x + 0.022f, wp.y, wp.z }, 0.02f, 0.78f, 0.78f,
-                         (Color){ 150, 190, 215, 255 });
-                DrawCube((Vector3){ wp.x + 0.032f, wp.y, wp.z }, 0.02f, 0.78f, 0.07f,
-                         (Color){ 60, 36, 20, 255 });
-                DrawCube((Vector3){ wp.x + 0.032f, wp.y, wp.z }, 0.02f, 0.07f, 0.78f,
-                         (Color){ 60, 36, 20, 255 });
-            }
-        }
+    if (isWall && size.y > 2.5f) {
         DrawCube((Vector3){ b.center.x, b.center.y + b.halfExtents.y - 0.12f, b.center.z },
                  size.x + 0.10f, 0.18f, size.z + 0.10f, (Color){ 60, 36, 20, 255 });
     }
+    // Solid mid-rise blocks get a floor band every 2.8 m. Without it the
+    // shadowed faces read as one nearly black slab; the proud bands catch the
+    // ambient term and give the building a readable number of storeys.
+    bool isSolid = size.y > 5.0f && size.x > 2.4f && size.z > 2.4f;
+    if (isSolid) {
+        Color band = {
+            (unsigned char)(base.r + 28 > 255 ? 255 : base.r + 28),
+            (unsigned char)(base.g + 25 > 255 ? 255 : base.g + 25),
+            (unsigned char)(base.b + 19 > 255 ? 255 : base.b + 19),
+            255,
+        };
+        for (float y = bottom + 2.8f; y < b.center.y + b.halfExtents.y - 0.5f;
+             y += 2.8f) {
+            DrawCube((Vector3){ b.center.x, y, b.center.z },
+                     size.x + 0.05f, 0.14f, size.z + 0.05f, band);
+        }
+    }
+    DrawWindowGrid(&b);
 }
 
 // Smooth vertical gradient dome around the camera (unlit, opaque). Drawn
@@ -2098,9 +2411,10 @@ static void DrawCityGround(const WorldMap* map) {
             float cx = map->cityCoords[gx];
             float cz = map->cityCoords[gz];
             int kind = map->siteKinds[gz * grid + gx];
-            Color pad = (kind == 5 || kind == 8) ? (Color){ 89, 119, 81, 255 }
+            Color pad = (kind == 5 || kind == 8 || kind == 10) ? (Color){ 89, 119, 81, 255 }
                        : (kind == 6) ? (Color){ 153, 140, 118, 255 }
                        : (kind == 7) ? (Color){ 139, 126, 101, 255 }
+                       : (kind == 9) ? (Color){ 157, 153, 143, 255 }
                        : ((gx + gz) & 1) ? sidewalk : sidewalk2;
             DrawCube((Vector3){ cx, 0.002f, cz }, bh * 2.0f, 0.020f, bh * 2.0f, pad);
             if (kind == 5 || kind == 8) {
@@ -2142,6 +2456,25 @@ static void DrawCityGround(const WorldMap* map) {
                 if (fabsf(x - roads[k]) < map->cityRoadHalf + 2.0f) { near = true; break; }
             }
             if (!near) DrawCube((Vector3){ x, 0.040f, roads[i] }, 3.0f, 0.012f, 0.16f, dash);
+        }
+    }
+    // Zebra crossings on every internal intersection. These are paint only:
+    // a few centimetres above the asphalt and below the curb tops.
+    Color zebra = (Color){ 205, 202, 190, 255 };
+    float zebraOff = map->cityRoadHalf + 1.05f;
+    for (int a = 0; a < rn; a++) {
+        for (int b = 0; b < rn; b++) {
+            float ix = roads[a], iz = roads[b];
+            for (int side = -1; side <= 1; side += 2) {
+                float z0 = iz + (float)side * zebraOff;
+                float x0 = ix + (float)side * zebraOff;
+                for (int k = -2; k <= 2; k++) {
+                    DrawCube((Vector3){ ix + (float)k * 1.25f, 0.046f, z0 },
+                             0.58f, 0.012f, 2.0f, zebra);
+                    DrawCube((Vector3){ x0, 0.046f, iz + (float)k * 1.25f },
+                             2.0f, 0.012f, 0.58f, zebra);
+                }
+            }
         }
     }
 }
@@ -2198,6 +2531,27 @@ static void DrawRandomProps(const WorldMap* map, float time, Vector3 camPos) {
         DrawCubeV((Vector3){ g.x + sway, g.y, g.z }, (Vector3){ s, 0.24f, s }, gc);
         DrawCubeV((Vector3){ g.x + sway * 2.0f, g.y + 0.14f, g.z },
                   (Vector3){ s * 0.55f, 0.10f, s * 0.55f }, (Color){ 142, 182, 102, 255 });
+    }
+    // Tree planters are tagged by their exact marker colour/size. A trunk and
+    // canopy grow from the collision box, so sidewalk greenery reads as a
+    // street tree while the planter still blocks movement.
+    for (int i = 0; i < map->boxCount; i++) {
+        const Box* b = &map->boxes[i];
+        if (b->color.r != C_CITY_PLANTER.r || b->color.g != C_CITY_PLANTER.g ||
+            b->color.b != C_CITY_PLANTER.b) continue;
+        if (fabsf(b->halfExtents.x - 0.55f) > 0.01f ||
+            fabsf(b->halfExtents.y - 0.25f) > 0.01f ||
+            fabsf(b->halfExtents.z - 0.55f) > 0.01f) continue;
+        float x = b->center.x, z = b->center.z;
+        float base = b->center.y + b->halfExtents.y;
+        float sway = sinf(time * 1.25f + (float)i * 0.9f) * 0.04f;
+        DrawCylinderEx((Vector3){ x, base, z }, (Vector3){ x + sway * 0.4f, base + 1.9f, z },
+                       0.09f, 0.13f, 6, (Color){ 90, 62, 40, 255 });
+        Color leaf = (i & 1) ? (Color){ 70, 120, 58, 255 } : (Color){ 88, 138, 64, 255 };
+        Color leafHi = (Color){ 120, 168, 82, 255 };
+        DrawSphereEx((Vector3){ x + sway, base + 2.35f, z }, 0.95f, 9, 7, leaf);
+        DrawSphereEx((Vector3){ x + sway + 0.55f, base + 2.0f, z + 0.20f }, 0.62f, 8, 6, leaf);
+        DrawSphereEx((Vector3){ x + sway - 0.45f, base + 2.65f, z - 0.15f }, 0.55f, 8, 6, leafHi);
     }
     (void)L;
 }

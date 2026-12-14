@@ -5,7 +5,7 @@
 #include "game.h"
 
 void UI_DrawHUD(const Player* player, const Weapon* w, const Weapon* weapons,
-                int curWeapon, bool reloading, float reloadT,
+                int curWeapon, bool reloading, float reloadT, bool reloadEmpty,
                 int kills, int score, float gameTime, float adsBlend, bool mp,
                 const char* worldName);
 void UI_DrawNetHud(const NetState* net, Camera3D cam, float gameTime, int myKills);

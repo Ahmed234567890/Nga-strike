@@ -6,8 +6,8 @@ Play solo against AI enemies, or jump into a LAN match with up to 4 players — 
 
 ## Features
 
-- **3 weapons** — semi-auto Pistol, automatic AKR, and a hard-hitting scoped Sniper, each with its own damage, spread, recoil, ADS behavior, detailed first-person model and reload.
-- **Deterministic city maps** — a reworked classic arena with a central signal tower, mirrored hangars, container yards and lane cover, plus seeded **100×100** and **256×256** road-grid cities with blocks, sidewalks, lane markings, eight site archetypes, safe spawns, reachable loot and a playable fallback layout.
+- **3 weapons** — semi-auto Pistol, automatic AKR, and a hard-hitting scoped Sniper, each with its own damage, spread, recoil, ADS behavior, detailed first-person model and staged reload: the old magazine is pulled out and dropped, a fresh one is carried from the belt and seated with a slap, and only an empty reload racks the slide/bolt or charging handle.
+- **Deterministic city maps** — a reworked classic arena with a central signal tower, mirrored hangars, container yards and lane cover, plus seeded **100×100** and **256×256** road-grid cities with blocks, sidewalks, zebra crossings, lane markings, ten site archetypes, safe spawns, reachable loot and a playable fallback layout.
 - **Verified, shareable layouts** — every random city has a numeric seed and a 64-bit layout hash. Copy the seed from the menu or launch with `--world` / `--seed`; hosts send the hash so clients can verify they rebuilt the same city.
 - **Enemy AI with personality** — patrol / chase / strafe / cover / flee behavior, three combat roles (assault, marksman, rusher), elite variants, melee charges with a visible wind-up, and helmets you can shoot off. Each role carries a distinct rifle, SMG or marksman sniper with its own range, cadence, sound and visible magazine reload. Bots steer and wall-follow around cover, and request a coarse A* path when local steering gets stuck.
 - **Proper hit zones** — head, torso, leg, and helmet hitboxes with damage numbers, hitmarkers, and headshot streak bonuses.
@@ -29,13 +29,19 @@ next **`NEW MAP (REGENERATE)`** will build:
 | **RANDOM 256** | 256×256 city grid | 4×4 / 16 designed sites | 20 target | Road ring at the edge |
 
 Each random city is built from a road grid with raised sidewalk pads, curbs,
-lane dashes, street lamps and furniture, plus eight recurring site types:
-walled compounds, warehouses, container yards, ruins, checkpoints, plazas,
-markets and construction sites. Spawn points, site gates, pickups, barrels and
-decorative props are reserved and checked against the layout so they do not
-spawn inside walls. A flood-fill connectivity check verifies that all spawns,
-loot and barrels can be reached; if a layout cannot be made safe, generation
-retries and ultimately falls back to a bounded open arena with cover.
+zebra crossings, lane dashes, street lamps, side trees in planters and street
+furniture, plus ten recurring site types: walled compounds, warehouses,
+container yards, ruins, checkpoints, plazas, markets, construction sites,
+solid office blocks and a stepped landmark monument. **RANDOM 100** places the
+landmark in the centre block. **RANDOM 256** places a roundabout monument at the
+central intersection, rotates its enemy spawns per seed, and fills every
+superblock with mid-rise buildings around its perimeter site so the map reads as
+a built-up city instead of empty walled yards. Spawn points, site gates, pickups,
+barrels and decorative props are reserved and checked against the layout so they
+do not spawn inside walls. A flood-fill connectivity check verifies that all
+spawns, loot and barrels can be reached; if a layout cannot be made safe,
+generation retries and ultimately falls back to a bounded open arena that
+rebuilds its cover, barrels, pickups and lamps from scratch.
 
 Generation is deterministic from the map mode and seed. The host sends the
 seed, world epoch and a 64-bit layout hash with the welcome and snapshots, so

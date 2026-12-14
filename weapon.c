@@ -14,16 +14,50 @@ void Weapon_Init(Weapon* w, int count) {
     for (int i = 0; i < n; i++) w[i] = defs[i];
 }
 
-bool Weapon_ReloadInsertCrossed(float prevT, float newT) {
-    return prevT < 0.62f && newT >= 0.62f;
-}
-
 float Weapon_ReloadTime(const Weapon* w, bool empty) {
     return empty ? w->reloadTime * 1.25f : w->reloadTime;
 }
 
 static float Smooth(float t) { t = ClampF(t, 0, 1); return t * t * (3 - 2 * t); }
 static float Phase(float t, float a, float b) { return Smooth((t - a) / (b - a)); }
+
+// Reload staging in normalised animation-clock space (0..1 across the whole
+// reload). A tactical reload swaps the magazine and returns to the grip; an
+// empty reload uses the extra time for a real charging-handle / slide cycle.
+typedef struct {
+    float reach, grab, release, clear, belt, raise, well, insert, slap;
+    float charge, chargePeak, chargeRelease;
+} ReloadBeats;
+
+static const ReloadBeats RELOAD_TACTICAL = {
+    0.05f, 0.14f, 0.20f, 0.32f, 0.44f, 0.56f,
+    0.74f, 0.81f, 0.87f, 0.0f, 0.0f, 0.0f,
+};
+static const ReloadBeats RELOAD_EMPTY = {
+    0.03f, 0.10f, 0.16f, 0.27f, 0.38f, 0.49f,
+    0.64f, 0.70f, 0.75f, 0.81f, 0.90f, 0.96f,
+};
+
+static ReloadBeats ReloadBeats_Get(bool empty) {
+    return empty ? RELOAD_EMPTY : RELOAD_TACTICAL;
+}
+
+bool Weapon_ReloadSeatCrossed(float prevT, float newT, bool empty) {
+    float at = ReloadBeats_Get(empty).insert;
+    return prevT < at && newT >= at;
+}
+
+bool Weapon_ReloadChargeCrossed(float prevT, float newT) {
+    return prevT < RELOAD_EMPTY.charge && newT >= RELOAD_EMPTY.charge;
+}
+
+float Weapon_ReloadSeatTime(bool empty) {
+    return ReloadBeats_Get(empty).insert;
+}
+
+float Weapon_ReloadChargeTime(bool empty) {
+    return empty ? RELOAD_EMPTY.charge : 1.0f;
+}
 
 // Animation clock for idle micro-motion (set once per frame by Weapon_DrawViewmodel).
 static float s_animTime = 0.0f;
@@ -141,13 +175,70 @@ static void ReloadPose(float reloadT, Vector3* pos, float* roll, float* pitch) {
 }
 
 // Magazine seating jolt: tiny dip + roll kick as the fresh mag locks in.
-static void SeatJolt(float reloadT, float seatT, Vector3* pos, float* roll, float* pitch) {
+static void ImpactJolt(float reloadT, float at, float strength,
+                       Vector3* pos, float* roll, float* pitch) {
     if (reloadT <= 0.0f) return;
-    float d = reloadT - seatT;
-    float j = expf(-d * d * 150.0f);
+    float d = reloadT - at;
+    float j = expf(-d * d * 150.0f) * strength;
     pos->y -= 0.020f * j;
     *roll  += 3.5f * j;
     *pitch += -2.2f * j;
+}
+
+// Per-weapon anchor points for the reload choreography. All positions are in
+// gun-local space; the support hand carries the fresh magazine from the belt
+// (off-screen) to the well and then slaps it home.
+typedef struct {
+    Vector3 support;    // normal support grip / fore-end
+    Vector3 magGrab;    // palm on the old magazine
+    Vector3 discard;    // hand low after ripping the old magazine free
+    Vector3 belt;       // off-screen pouch position
+    Vector3 charge;     // palm on slide / charging handle (empty reloads)
+    Vector3 chargePull; // slide / handle fully cycled
+    Vector3 magAnchor;  // centre of the seated magazine
+    Vector3 handMagOffset; // fresh mag centre relative to the palm
+    float wellDrop;     // mag centre distance below the well before insertion
+    float slapDrop;     // palm distance below the mag anchor on the slap
+} ReloadRig;
+
+static Vector3 ReloadWellPalm(const ReloadRig* rig) {
+    Vector3 p = Vector3Subtract(rig->magAnchor, rig->handMagOffset);
+    p.y -= rig->wellDrop;
+    return p;
+}
+
+static Vector3 ReloadSlapPalm(const ReloadRig* rig) {
+    Vector3 p = rig->magAnchor;
+    p.y -= rig->slapDrop;
+    return p;
+}
+
+// Build the support-hand path for one reload. Both sequences share the same
+// readable beats: grip -> mag -> pull -> discard -> belt -> carry -> well ->
+// slap -> (empty only) charge -> grip.
+static int ReloadHandKeys(HandKey* k, const ReloadRig* rig, const ReloadBeats* b,
+                          bool empty, bool leftHandCharges) {
+    Vector3 well = ReloadWellPalm(rig);
+    Vector3 slap = ReloadSlapPalm(rig);
+    int n = 0;
+    k[n++] = (HandKey){ 0.0f, rig->support };
+    k[n++] = (HandKey){ b->reach, rig->support };
+    k[n++] = (HandKey){ b->grab, rig->magGrab };
+    k[n++] = (HandKey){ b->release, rig->magGrab };
+    k[n++] = (HandKey){ b->clear, rig->discard };
+    k[n++] = (HandKey){ b->belt, rig->belt };
+    k[n++] = (HandKey){ b->raise, rig->belt };
+    k[n++] = (HandKey){ b->well, well };
+    // The hand follows the mag home, then snaps up into the baseplate.
+    k[n++] = (HandKey){ b->insert, slap };
+    k[n++] = (HandKey){ b->slap, Vector3Add(slap, (Vector3){ 0, 0.012f, 0 }) };
+    if (empty && leftHandCharges) {
+        k[n++] = (HandKey){ b->charge, rig->charge };
+        k[n++] = (HandKey){ b->chargePeak, rig->chargePull };
+        k[n++] = (HandKey){ b->chargeRelease, rig->charge };
+    }
+    k[n++] = (HandKey){ 1.0f, rig->support };
+    return n;
 }
 
 // Layered muzzle flash with a bright core, four petals and a forward cone.
@@ -186,36 +277,93 @@ static void DrawShell(Vector3 start, float age, float side) {
     rlPopMatrix();
 }
 
+// Dropped magazine: rotate around its own centre so it tumbles away instead
+// of sliding down like a rigid sticker.
+typedef void (*MagDrawFn)(Vector3 off);
+static void DrawMagTumbled(MagDrawFn draw, Vector3 anchor, Vector3 off, float angle) {
+    rlPushMatrix();
+    rlTranslatef(anchor.x + off.x, anchor.y + off.y, anchor.z + off.z);
+    rlRotatef(angle, 1, 0, 0);
+    rlRotatef(angle * 0.45f, 0, 0, 1);
+    rlTranslatef(-anchor.x, -anchor.y, -anchor.z);
+    draw((Vector3){ 0, 0, 0 });
+    rlPopMatrix();
+}
+
+// ---- magazine models -------------------------------------------------------
+// Each helper draws the magazine in its seated position plus an offset, so the
+// same model can be seated, carried by the support hand, or dropped clear.
+
+static void DrawPistolMag(Vector3 off) {
+    Vector3 c = Vector3Add((Vector3){ 0, -0.375f, 0.065f }, off);
+    Part(c, (Vector3){ 0.074f, 0.165f, 0.110f }, C_GUN_DK);
+    Part(Vector3Add(c, (Vector3){ 0, -0.093f, 0 }), (Vector3){ 0.082f, 0.022f, 0.124f }, C_STEEL_DK);
+    Part(Vector3Add(c, (Vector3){ 0, -0.106f, 0 }), (Vector3){ 0.070f, 0.006f, 0.112f }, C_STEEL);
+    for (int i = 0; i < 3; i++)
+        Part(Vector3Add(c, (Vector3){ 0, 0.035f - i * 0.045f, 0.057f }),
+             (Vector3){ 0.012f, 0.009f, 0.006f }, C_STEEL);
+}
+
+static void DrawAKRMag(Vector3 off) {
+    Part(Vector3Add((Vector3){ 0, -0.205f, -0.300f }, off),
+         (Vector3){ 0.080f, 0.080f, 0.140f }, C_GUN_LIT);
+    Part(Vector3Add((Vector3){ 0, -0.280f, -0.315f }, off),
+         (Vector3){ 0.080f, 0.090f, 0.140f }, C_GUN);
+    Part(Vector3Add((Vector3){ 0, -0.360f, -0.345f }, off),
+         (Vector3){ 0.080f, 0.090f, 0.140f }, C_GUN);
+    Part(Vector3Add((Vector3){ 0, -0.435f, -0.390f }, off),
+         (Vector3){ 0.080f, 0.075f, 0.140f }, C_GUN);
+    Part(Vector3Add((Vector3){ 0, -0.475f, -0.415f }, off),
+         (Vector3){ 0.085f, 0.020f, 0.145f }, C_STEEL_DK);
+    for (int i = 0; i < 3; i++)
+        Part(Vector3Add((Vector3){ 0, -0.260f - i * 0.065f, -0.320f - i * 0.025f }, off),
+             (Vector3){ 0.084f, 0.008f, 0.120f }, C_GUN_DK);
+}
+
+static void DrawSniperMag(Vector3 off) {
+    Part(Vector3Add((Vector3){ 0, -0.230f, -0.250f }, off),
+         (Vector3){ 0.070f, 0.160f, 0.140f }, C_GUN_DK);
+    Part(Vector3Add((Vector3){ 0, -0.315f, -0.250f }, off),
+         (Vector3){ 0.075f, 0.020f, 0.145f }, C_STEEL_DK);
+    for (int i = 0; i < 2; i++)
+        Part(Vector3Add((Vector3){ 0, -0.275f + i * 0.035f, -0.177f }, off),
+             (Vector3){ 0.012f, 0.009f, 0.005f }, C_STEEL);
+}
+
 // ---------------------------------------------------------------------------
 // PISTOL — service semi-auto. Local origin is the rear sight notch; the
 // sight line is exactly y=0 so ADS can put it on the camera axis.
 // ---------------------------------------------------------------------------
-static void DrawPistolModel(float muzzleTimer, float reloadT, float shotAge) {
-    float oldMag = 1.0f - Phase(reloadT, 0.10f, 0.42f);
-    float newMag = Phase(reloadT, 0.42f, 0.66f);
+static void DrawPistolModel(float muzzleTimer, float reloadT, float shotAge,
+                            bool emptyReload) {
+    ReloadBeats beats = ReloadBeats_Get(emptyReload);
+    ReloadRig rig = {
+        .support = { -0.055f, -0.355f, 0.025f },
+        .magGrab = { -0.020f, -0.470f, 0.060f },
+        .discard = {  0.050f, -0.690f, 0.105f },
+        .belt    = { -0.300f, -0.980f, 0.180f },
+        .charge  = { -0.045f, -0.015f, 0.085f },
+        .chargePull = { -0.045f, -0.015f, 0.180f },
+        .magAnchor = { 0, -0.375f, 0.065f },
+        .handMagOffset = { 0, -0.050f, 0.012f },
+        .wellDrop = 0.185f,
+        .slapDrop = 0.120f,
+    };
     float rack = 0.0f;
-    if (reloadT > 0.70f && reloadT < 0.92f)
-        rack = sinf((reloadT - 0.70f) / 0.22f * PI);
+    if (emptyReload && reloadT > beats.charge && reloadT < beats.chargeRelease) {
+        rack = (reloadT < beats.chargePeak)
+             ? Phase(reloadT, beats.charge, beats.chargePeak)
+             : 1.0f - Phase(reloadT, beats.chargePeak, beats.chargeRelease);
+    }
     float slideKick = 0.0f;
     if (shotAge >= 0.0f && shotAge < 0.075f) slideKick = 1.0f - shotAge / 0.075f;
     if (rack > slideKick) slideKick = rack;
     float triggerPull = (shotAge >= 0.0f && shotAge < 0.12f) ? expf(-shotAge * 24.0f) : 0.0f;
     float sz = slideKick * 0.075f;   // slide travel toward the shooter (+Z)
 
-    static const HandKey keys[] = {
-        { 0.00f, { -0.055f, -0.355f,  0.025f } },  // support grip
-        { 0.14f, { -0.020f, -0.470f,  0.060f } },  // grab mag base
-        { 0.30f, { -0.020f, -0.560f,  0.100f } },  // pull old mag
-        { 0.45f, {  0.060f, -0.700f,  0.080f } },  // release low
-        { 0.55f, { -0.260f, -0.950f,  0.180f } },  // reach belt (off-screen)
-        { 0.68f, { -0.020f, -0.470f,  0.060f } },  // fresh mag to well
-        { 0.75f, { -0.020f, -0.400f,  0.050f } },  // seat it
-        { 0.78f, {  0.020f, -0.060f,  0.020f } },  // grab slide serrations
-        { 0.83f, {  0.020f, -0.060f,  0.095f } },  // rack back
-        { 0.92f, {  0.020f, -0.060f,  0.020f } },  // release slide
-        { 1.00f, { -0.055f, -0.355f,  0.025f } },  // back to support
-    };
-    Vector3 lHand = HandPath(keys, 11, reloadT);
+    HandKey keys[16];
+    int keyCount = ReloadHandKeys(keys, &rig, &beats, emptyReload, true);
+    Vector3 lHand = HandPath(keys, keyCount, reloadT);
     lHand.y += sinf(s_animTime * 1.7f) * 0.003f;
 
     // ---- frame, trigger group, grip ----
@@ -279,24 +427,27 @@ static void DrawPistolModel(float muzzleTimer, float reloadT, float shotAge) {
     Cyl(Vector3Add(sc, (Vector3){ 0, 0, -0.272f }), Vector3Add(sc, (Vector3){ 0, 0, -0.276f }), 0.022f, 0.022f, C_BLACK);
     Cyl(Vector3Add(sc, (Vector3){ 0, -0.032f, -0.225f }), Vector3Add(sc, (Vector3){ 0, -0.032f, -0.252f }), 0.012f, 0.012f, C_STEEL_DK);
 
-    // ---- magazine / baseplate ----
-    bool magLoaded = !(reloadT > 0.0f && reloadT < 0.76f) || newMag >= 0.99f;
-    if (magLoaded) {
-        Part((Vector3){ 0, -0.452f, 0.080f }, (Vector3){ 0.084f, 0.020f, 0.140f }, C_STEEL_DK);
-        Part((Vector3){ 0, -0.462f, 0.080f }, (Vector3){ 0.070f, 0.006f, 0.120f }, C_STEEL);
-    } else if (oldMag > 0.10f) {
-        float d = 1.0f - oldMag;
-        Vector3 mp = { 0, -0.500f - d * d * 0.50f, 0.085f + d * 0.04f };
-        Part(mp, (Vector3){ 0.074f, 0.170f, 0.110f }, C_GUN_DK);
-        Part(Vector3Add(mp, (Vector3){ 0, -0.090f, 0 }), (Vector3){ 0.080f, 0.020f, 0.120f }, C_STEEL_DK);
-    } else {
-        Part((Vector3){ 0, -0.445f, 0.080f }, (Vector3){ 0.062f, 0.016f, 0.105f }, C_BLACK);
+    // ---- magazine: seated, being ripped out, carried, or slapped home ----
+    bool reloading = reloadT > 0.0f;
+    bool oldLoaded = !reloading || reloadT < beats.release;
+    bool newLoaded = !reloading || reloadT >= beats.insert;
+    if (oldLoaded) {
+        DrawPistolMag((Vector3){ 0, 0, 0 });
+    } else if (reloading && reloadT < beats.clear + 0.24f) {
+        float pull = Phase(reloadT, beats.release, beats.clear);
+        float fall = (reloadT > beats.clear) ? (reloadT - beats.clear) * 1.9f : 0.0f;
+        Vector3 off = { 0.030f * pull, -(0.26f * pull + fall), 0.020f * pull };
+        DrawMagTumbled(DrawPistolMag, rig.magAnchor, off, 16.0f * pull + fall * 70.0f);
     }
-    if (reloadT > 0.50f && reloadT < 0.70f) {
-        Vector3 mp = Vector3Add(lHand, (Vector3){ 0, -0.150f, 0.010f });
-        Part(mp, (Vector3){ 0.074f, 0.165f, 0.110f }, C_GUN_DK);
-        Part(Vector3Add(mp, (Vector3){ 0, -0.090f, 0 }), (Vector3){ 0.080f, 0.020f, 0.120f }, C_STEEL_DK);
+    if (reloading && reloadT >= beats.raise && reloadT < beats.insert) {
+        // Fresh magazine rides in the support hand, then slides up out of it
+        // into the well as the hand arrives at the baseplate.
+        float carry = 1.0f - Phase(reloadT, beats.well, beats.insert);
+        Vector3 carryOff = Vector3Subtract(Vector3Add(lHand, rig.handMagOffset),
+                                           rig.magAnchor);
+        DrawPistolMag(Vector3Scale(carryOff, carry));
     }
+    if (!oldLoaded && newLoaded) DrawPistolMag((Vector3){ 0, 0, 0 });
 
     // ---- right hand on the grip ----
     HandSpec rh = {
@@ -334,31 +485,35 @@ static void DrawPistolModel(float muzzleTimer, float reloadT, float shotAge) {
 // AKR — wood-furniture assault rifle. Same sight-line convention as the
 // pistol: rear notch and front post tops sit on local y=0.
 // ---------------------------------------------------------------------------
-static void DrawAKRModel(float muzzleTimer, float reloadT, float shotAge) {
-    float oldMag = 1.0f - Phase(reloadT, 0.10f, 0.42f);
-    float newMag = Phase(reloadT, 0.42f, 0.66f);
+static void DrawAKRModel(float muzzleTimer, float reloadT, float shotAge,
+                         bool emptyReload) {
+    ReloadBeats beats = ReloadBeats_Get(emptyReload);
+    ReloadRig rig = {
+        .support = { -0.070f, -0.145f, -0.720f },
+        .magGrab = {  0.000f, -0.400f, -0.300f },
+        .discard = {  0.055f, -0.680f, -0.150f },
+        .belt    = { -0.300f, -0.980f, -0.100f },
+        .charge  = {  0.080f, -0.015f, -0.300f },
+        .chargePull = { 0.080f, -0.015f, -0.180f },
+        .magAnchor = { 0, -0.325f, -0.345f },
+        .handMagOffset = { 0, -0.055f, 0.015f },
+        .wellDrop = 0.240f,
+        .slapDrop = 0.205f,
+    };
     float charge = 0.0f;
-    if (reloadT > 0.72f && reloadT < 0.94f)
-        charge = sinf((reloadT - 0.72f) / 0.22f * PI);
+    if (emptyReload && reloadT > beats.charge && reloadT < beats.chargeRelease) {
+        charge = (reloadT < beats.chargePeak)
+               ? Phase(reloadT, beats.charge, beats.chargePeak)
+               : 1.0f - Phase(reloadT, beats.chargePeak, beats.chargeRelease);
+    }
     float boltKick = 0.0f;
     if (shotAge >= 0.0f && shotAge < 0.10f) boltKick = 1.0f - shotAge / 0.10f;
     if (charge > boltKick) boltKick = charge;
     float triggerPull = (shotAge >= 0.0f && shotAge < 0.12f) ? expf(-shotAge * 24.0f) : 0.0f;
 
-    static const HandKey keys[] = {
-        { 0.00f, { -0.070f, -0.145f, -0.720f } },  // support the handguard
-        { 0.14f, {  0.000f, -0.380f, -0.300f } },  // grab mag
-        { 0.32f, {  0.000f, -0.480f, -0.260f } },  // pull old mag out
-        { 0.42f, {  0.060f, -0.650f, -0.160f } },  // release low
-        { 0.52f, { -0.300f, -0.950f, -0.100f } },  // belt (off-screen)
-        { 0.66f, {  0.000f, -0.450f, -0.300f } },  // fresh mag to well
-        { 0.71f, {  0.000f, -0.360f, -0.300f } },  // seat it
-        { 0.74f, {  0.080f, -0.050f, -0.340f } },  // reach charging handle
-        { 0.83f, {  0.080f, -0.050f, -0.220f } },  // pull back
-        { 0.94f, {  0.080f, -0.050f, -0.340f } },  // release
-        { 1.00f, { -0.070f, -0.145f, -0.720f } },  // back to handguard
-    };
-    Vector3 lHand = HandPath(keys, 11, reloadT);
+    HandKey keys[16];
+    int keyCount = ReloadHandKeys(keys, &rig, &beats, emptyReload, true);
+    Vector3 lHand = HandPath(keys, keyCount, reloadT);
     lHand.y += sinf(s_animTime * 1.7f) * 0.003f;
 
     // ---- stock: low comb and slim buttpad; nothing above the sight line ----
@@ -402,32 +557,25 @@ static void DrawAKRModel(float muzzleTimer, float reloadT, float shotAge) {
     Part((Vector3){ 0, -0.210f, -0.015f }, (Vector3){ 0.060f, 0.060f, 0.018f }, C_GUN);
     Part((Vector3){ 0, -0.190f, -0.105f + triggerPull * 0.014f }, (Vector3){ 0.018f, 0.055f, 0.018f }, C_STEEL);
 
-    // ---- curved magazine ----
-    bool magLoaded = !(reloadT > 0.0f && reloadT < 0.74f) || newMag >= 0.99f;
-    if (magLoaded) {
-        Part((Vector3){ 0, -0.205f, -0.300f }, (Vector3){ 0.080f, 0.080f, 0.140f }, C_GUN_LIT);
-        Part((Vector3){ 0, -0.280f, -0.315f }, (Vector3){ 0.080f, 0.090f, 0.140f }, C_GUN);
-        Part((Vector3){ 0, -0.360f, -0.345f }, (Vector3){ 0.080f, 0.090f, 0.140f }, C_GUN);
-        Part((Vector3){ 0, -0.435f, -0.390f }, (Vector3){ 0.080f, 0.075f, 0.140f }, C_GUN);
-        Part((Vector3){ 0, -0.475f, -0.415f }, (Vector3){ 0.085f, 0.020f, 0.145f }, C_STEEL_DK);
-        for (int i = 0; i < 3; i++)
-            Part((Vector3){ 0, -0.260f - i * 0.065f, -0.320f - i * 0.025f },
-                 (Vector3){ 0.084f, 0.008f, 0.120f }, C_GUN_DK);
-    } else if (oldMag > 0.10f) {
-        float d = 1.0f - oldMag;
-        Vector3 mp = { 0, -0.300f - d * d * 0.50f, -0.320f + d * 0.05f };
-        Part(mp, (Vector3){ 0.080f, 0.160f, 0.140f }, C_GUN);
-        Part(Vector3Add(mp, (Vector3){ 0, -0.090f, -0.030f }), (Vector3){ 0.080f, 0.090f, 0.140f }, C_GUN);
-        Part(Vector3Add(mp, (Vector3){ 0, -0.145f, -0.050f }), (Vector3){ 0.085f, 0.020f, 0.145f }, C_STEEL_DK);
-    } else {
-        Part((Vector3){ 0, -0.200f, -0.300f }, (Vector3){ 0.068f, 0.055f, 0.118f }, C_BLACK);
+    // ---- curved magazine: seated, ripped out, carried, slapped home ----
+    bool reloading = reloadT > 0.0f;
+    bool oldLoaded = !reloading || reloadT < beats.release;
+    bool newLoaded = !reloading || reloadT >= beats.insert;
+    if (oldLoaded) {
+        DrawAKRMag((Vector3){ 0, 0, 0 });
+    } else if (reloading && reloadT < beats.clear + 0.24f) {
+        float pull = Phase(reloadT, beats.release, beats.clear);
+        float fall = (reloadT > beats.clear) ? (reloadT - beats.clear) * 1.9f : 0.0f;
+        Vector3 off = { 0.030f * pull, -(0.28f * pull + fall), 0.020f * pull };
+        DrawMagTumbled(DrawAKRMag, rig.magAnchor, off, 18.0f * pull + fall * 70.0f);
     }
-    if (reloadT > 0.50f && reloadT < 0.70f) {
-        Vector3 mp = Vector3Add(lHand, (Vector3){ 0, -0.140f, 0.020f });
-        Part(mp, (Vector3){ 0.080f, 0.160f, 0.140f }, C_GUN);
-        Part(Vector3Add(mp, (Vector3){ 0, -0.090f, -0.030f }), (Vector3){ 0.080f, 0.090f, 0.140f }, C_GUN);
-        Part(Vector3Add(mp, (Vector3){ 0, -0.145f, -0.050f }), (Vector3){ 0.085f, 0.020f, 0.145f }, C_STEEL_DK);
+    if (reloading && reloadT >= beats.raise && reloadT < beats.insert) {
+        float carry = 1.0f - Phase(reloadT, beats.well, beats.insert);
+        Vector3 carryOff = Vector3Subtract(Vector3Add(lHand, rig.handMagOffset),
+                                           rig.magAnchor);
+        DrawAKRMag(Vector3Scale(carryOff, carry));
     }
+    if (!oldLoaded && newLoaded) DrawAKRMag((Vector3){ 0, 0, 0 });
 
     // ---- barrel, gas system, handguards ----
     Cyl((Vector3){ 0, -0.075f, -0.500f }, (Vector3){ 0, -0.075f, -1.080f }, 0.024f, 0.021f, C_STEEL);
@@ -493,11 +641,28 @@ static void DrawAKRModel(float muzzleTimer, float reloadT, float shotAge) {
 // SNIPER — bolt-action rifle with a scope. The local origin is the scope's
 // optical axis, so ADS centres the optic on the camera axis.
 // ---------------------------------------------------------------------------
-static void DrawSniperModel(float muzzleTimer, float reloadT, float shotAge) {
-    // Bolt cycle after every shot and during the reload's charge phase.
+static void DrawSniperModel(float muzzleTimer, float reloadT, float shotAge,
+                            bool emptyReload) {
+    ReloadBeats beats = ReloadBeats_Get(emptyReload);
+    ReloadRig rig = {
+        .support = { -0.060f, -0.200f, -0.880f },
+        .magGrab = {  0.000f, -0.330f, -0.250f },
+        .discard = {  0.045f, -0.560f, -0.110f },
+        .belt    = { -0.300f, -0.950f, -0.050f },
+        .charge  = {  0.060f, -0.070f, -0.200f },
+        .chargePull = { 0.060f, -0.070f, -0.040f },
+        .magAnchor = { 0, -0.245f, -0.250f },
+        .handMagOffset = { 0, -0.050f, 0.000f },
+        .wellDrop = 0.210f,
+        .slapDrop = 0.130f,
+    };
+    // Bolt cycle after every shot. On an EMPTY reload the right hand runs the
+    // bolt during the charge phase; a tactical reload leaves it alone.
     float boltT = -1.0f;
     if (shotAge >= 0.0f && shotAge < 0.55f) boltT = shotAge / 0.55f;
-    if (reloadT > 0.55f && reloadT < 0.90f) boltT = (reloadT - 0.55f) / 0.35f;
+    if (emptyReload && reloadT > beats.charge && reloadT < beats.chargeRelease) {
+        boltT = (reloadT - beats.charge) / (beats.chargeRelease - beats.charge);
+    }
     float bLift = 0.0f, bBack = 0.0f, caseT = -1.0f;
     if (boltT >= 0.0f) {
         float up   = Phase(boltT, 0.02f, 0.16f);
@@ -511,20 +676,9 @@ static void DrawSniperModel(float muzzleTimer, float reloadT, float shotAge) {
     float kick = (shotAge >= 0.0f && shotAge < 0.4f) ? expf(-shotAge * 16.0f) : 0.0f;
     float triggerPull = kick;
 
-    float oldMag = 1.0f - Phase(reloadT, 0.04f, 0.28f);
-    float newMag = Phase(reloadT, 0.52f, 0.66f);
-
-    static const HandKey keys[] = {
-        { 0.00f, { -0.060f, -0.200f, -0.880f } },  // under the fore-end
-        { 0.10f, {  0.000f, -0.300f, -0.250f } },  // slide back to the mag
-        { 0.26f, {  0.000f, -0.400f, -0.220f } },  // rip the old mag out
-        { 0.34f, {  0.050f, -0.560f, -0.100f } },  // clear it low
-        { 0.44f, { -0.300f, -0.900f, -0.050f } },  // belt (off-screen)
-        { 0.58f, {  0.000f, -0.330f, -0.250f } },  // fresh mag up to the well
-        { 0.64f, {  0.000f, -0.260f, -0.250f } },  // rock + seat it
-        { 1.00f, { -0.060f, -0.200f, -0.880f } },  // back to the fore-end
-    };
-    Vector3 lHand = HandPath(keys, 8, reloadT);
+    HandKey keys[16];
+    int keyCount = ReloadHandKeys(keys, &rig, &beats, emptyReload, false);
+    Vector3 lHand = HandPath(keys, keyCount, reloadT);
     lHand.y += sinf(s_animTime * 1.7f) * 0.003f;
 
     // ---- stock, cheek riser, grip ----
@@ -551,23 +705,24 @@ static void DrawSniperModel(float muzzleTimer, float reloadT, float shotAge) {
     Part((Vector3){ 0, -0.190f, -0.095f + triggerPull * 0.014f }, (Vector3){ 0.018f, 0.050f, 0.018f }, C_STEEL);
 
     // ---- detachable box magazine ----
-    bool magLoaded = !(reloadT > 0.0f && reloadT < 0.70f) || newMag >= 0.99f;
-    if (magLoaded) {
-        Part((Vector3){ 0, -0.230f, -0.250f }, (Vector3){ 0.070f, 0.160f, 0.140f }, C_GUN_DK);
-        Part((Vector3){ 0, -0.315f, -0.250f }, (Vector3){ 0.075f, 0.020f, 0.145f }, C_STEEL_DK);
-    } else if (oldMag > 0.10f) {
-        float d = 1.0f - oldMag;
-        Vector3 mp = { 0, -0.300f - d * d * 0.55f, -0.250f };
-        Part(mp, (Vector3){ 0.070f, 0.180f, 0.140f }, C_GUN_DK);
-        Part(Vector3Add(mp, (Vector3){ 0, -0.100f, 0 }), (Vector3){ 0.075f, 0.020f, 0.145f }, C_STEEL_DK);
-    } else {
-        Part((Vector3){ 0, -0.225f, -0.250f }, (Vector3){ 0.060f, 0.050f, 0.120f }, C_BLACK);
+    bool reloading = reloadT > 0.0f;
+    bool oldLoaded = !reloading || reloadT < beats.release;
+    bool newLoaded = !reloading || reloadT >= beats.insert;
+    if (oldLoaded) {
+        DrawSniperMag((Vector3){ 0, 0, 0 });
+    } else if (reloading && reloadT < beats.clear + 0.24f) {
+        float pull = Phase(reloadT, beats.release, beats.clear);
+        float fall = (reloadT > beats.clear) ? (reloadT - beats.clear) * 1.9f : 0.0f;
+        Vector3 off = { 0.030f * pull, -(0.24f * pull + fall), 0.015f * pull };
+        DrawMagTumbled(DrawSniperMag, rig.magAnchor, off, 16.0f * pull + fall * 70.0f);
     }
-    if (reloadT > 0.50f && reloadT < 0.68f) {
-        Vector3 mp = Vector3Add(lHand, (Vector3){ 0, -0.140f, 0.010f });
-        Part(mp, (Vector3){ 0.070f, 0.180f, 0.140f }, C_GUN_DK);
-        Part(Vector3Add(mp, (Vector3){ 0, -0.100f, 0 }), (Vector3){ 0.075f, 0.020f, 0.145f }, C_STEEL_DK);
+    if (reloading && reloadT >= beats.raise && reloadT < beats.insert) {
+        float carry = 1.0f - Phase(reloadT, beats.well, beats.insert);
+        Vector3 carryOff = Vector3Subtract(Vector3Add(lHand, rig.handMagOffset),
+                                           rig.magAnchor);
+        DrawSniperMag(Vector3Scale(carryOff, carry));
     }
+    if (!oldLoaded && newLoaded) DrawSniperMag((Vector3){ 0, 0, 0 });
 
     // ---- barrel, muzzle brake, wooden fore-end, folded bipod ----
     Cyl((Vector3){ 0, -0.095f, -0.590f }, (Vector3){ 0, -0.095f, -1.240f }, 0.030f, 0.024f, C_STEEL);
@@ -652,13 +807,15 @@ static void DrawSniperModel(float muzzleTimer, float reloadT, float shotAge) {
 }
 
 void Weapon_DrawViewmodel(int index, Vector3 off, float muzzleTimer, float reloadT,
-                          float adsBlend, float time, float sprintBlend, float moveRoll,
-                          float shotAge, float switchT) {
+                          bool emptyReload, float adsBlend, float time,
+                          float sprintBlend, float moveRoll, float shotAge,
+                          float switchT) {
     s_animTime = time;
     float ab = ClampF(adsBlend, 0.0f, 1.0f);
     s_adsBlend = ab;
     float damp = 1.0f - ab * 0.82f;
     float sc = 1.0f - sprintBlend;
+    ReloadBeats beats = ReloadBeats_Get(emptyReload);
 
     // Hip and ADS anchors are the local sight-line origin. In ADS the sight
     // sits exactly on the camera axis, so the crosshair is the point of aim.
@@ -694,8 +851,8 @@ void Weapon_DrawViewmodel(int index, Vector3 off, float muzzleTimer, float reloa
 
     float roll = 0.0f, pitch = 0.0f;
     ReloadPose(reloadT, &pos, &roll, &pitch);
-    float seat = (index == 0) ? 0.705f : (index == 1) ? 0.685f : 0.645f;
-    SeatJolt(reloadT, seat, &pos, &roll, &pitch);
+    ImpactJolt(reloadT, beats.insert, 1.0f, &pos, &roll, &pitch);
+    ImpactJolt(reloadT, beats.slap, 0.32f, &pos, &roll, &pitch);
 
     float recoil = 0.0f;
     if (shotAge >= 0.0f && shotAge < 0.35f) {
@@ -717,9 +874,9 @@ void Weapon_DrawViewmodel(int index, Vector3 off, float muzzleTimer, float reloa
     rlRotatef(26.0f * sprintBlend, 0, 1, 0);
     rlTranslatef(0, 0.22f, -0.05f);
 
-    if (index == 0) DrawPistolModel(muzzleTimer, reloadT, shotAge);
-    else if (index == 1) DrawAKRModel(muzzleTimer, reloadT, shotAge);
-    else DrawSniperModel(muzzleTimer, reloadT, shotAge);
+    if (index == 0) DrawPistolModel(muzzleTimer, reloadT, shotAge, emptyReload);
+    else if (index == 1) DrawAKRModel(muzzleTimer, reloadT, shotAge, emptyReload);
+    else DrawSniperModel(muzzleTimer, reloadT, shotAge, emptyReload);
     rlPopMatrix();
 }
 

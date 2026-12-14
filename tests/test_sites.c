@@ -24,7 +24,7 @@ static void TestMode(WorldMode mode) {
     static WorldMap m;
     int large = (mode == WORLD_RANDOM_256);
     int cols = large ? 4 : 3;
-    unsigned char kindsSeen[9];
+    unsigned char kindsSeen[11];
     memset(kindsSeen, 0, sizeof(kindsSeen));
     int minPerSite = 1 << 30;
     int missing = 0;
@@ -55,7 +55,7 @@ static void TestMode(WorldMode mode) {
 
         for (int s = 0; s < m.siteCount; s++) {
             unsigned char kind = m.siteKinds[s];
-            CHECK(kind <= 8, "mode %d seed %u: site %d kind %u", (int)mode, seed,
+            CHECK(kind <= 10, "mode %d seed %u: site %d kind %u", (int)mode, seed,
                   s, (unsigned)kind);
             if (kind == 255) {
                 missing++;
@@ -102,7 +102,14 @@ static void TestMode(WorldMode mode) {
     for (int k = 0; k < 8; k++)
         CHECK(kindsSeen[k] > 0, "mode %d: site kind %d never appeared",
               (int)mode, k);
-    printf("test_sites: mode %d: 80 seeds, %d sites, all kinds 0..7 seen, "
+    CHECK(kindsSeen[9] > 0, "mode %d: office block kind 9 never appeared",
+          (int)mode);
+    if (!large)
+        CHECK(kindsSeen[10] > 0, "mode %d: landmark kind 10 never appeared",
+              (int)mode);
+    CHECK(kindsSeen[8] == 0, "mode %d: compact fallback kind 8 was used",
+          (int)mode);
+    printf("test_sites: mode %d: 80 seeds, %d sites, all kinds 0..7 and 9 seen, "
            "min boxes/site %d\n", (int)mode, placedTotal, minPerSite);
 }
 

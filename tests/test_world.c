@@ -181,7 +181,7 @@ static void CheckMapContent(const WorldMap* m, WorldMode mode, uint32_t seed) {
     }
     for (int i = 0; i < m->siteCount; i++) {
         unsigned char k = m->siteKinds[i];
-        CHECK(k <= 8, "mode %d seed %u: site %d kind %u", (int)mode, seed, i,
+        CHECK(k <= 10, "mode %d seed %u: site %d kind %u", (int)mode, seed, i,
               (unsigned)k);
     }
     for (int i = 0; i < m->pickupCount; i++) {
@@ -300,12 +300,12 @@ static void TestFixedHashes(void) {
         uint32_t seed;
         uint64_t hash;
     } cases[] = {
-        { WORLD_RANDOM, 1, 0x251345f5a3e7cbb1ULL },
-        { WORLD_RANDOM, 42, 0xf647d74a35fa8bf6ULL },
-        { WORLD_RANDOM, 123456789u, 0xad942963ca25223fULL },
-        { WORLD_RANDOM_256, 1, 0xd4068d707973f1cdULL },
-        { WORLD_RANDOM_256, 42, 0xb4880f9746411137ULL },
-        { WORLD_RANDOM_256, 123456789u, 0xa5b68cdf1bc01d2fULL },
+        { WORLD_RANDOM, 1, 0x98ab7d20fd70a906ULL },
+        { WORLD_RANDOM, 42, 0xf689dce1eef45fcaULL },
+        { WORLD_RANDOM, 123456789u, 0xce5820a15ae31d0cULL },
+        { WORLD_RANDOM_256, 1, 0xc585d071a248d2c2ULL },
+        { WORLD_RANDOM_256, 42, 0xda4c56e3d2e456ecULL },
+        { WORLD_RANDOM_256, 123456789u, 0x0dfde34a4827eb3bULL },
     };
     static WorldMap m;
     for (int i = 0; i < (int)(sizeof(cases) / sizeof(cases[0])); i++) {

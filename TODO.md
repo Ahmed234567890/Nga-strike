@@ -250,7 +250,19 @@
 - [x] Rework the Classic map layout: central signal tower, mirrored NW/SE
       hangars, mirrored NE/SW container yards, staggered lane cover, open spawn
       gates and updated nav/loot/spawn metadata
-- [ ] Random-city landmarks and cover pass
+- [x] Random-city landmark/office pass: office blocks (kind 9) and stepped
+      landmark monuments (kind 10, centre site on 100 and central roundabout on
+      256), mid-rise fill buildings in 256 superblocks, seeded spawn rotation,
+      sidewalk trees/planters, zebra crossings, richer window grids and ground
+      floor doors
+- [x] World-gen geometry fixes: office-block crates no longer buried in the
+      building, self-contact tolerance for stacked site pieces, widened office
+      forecourt so the nav grid can enter, rear office loot moved outside the
+      footprint, and nav line-of-sight now samples the target endpoint
+- [x] Staged player reload: separate tactical and empty timelines, old magazine
+      pulled clear and dropped, fresh magazine carried from the belt, seated and
+      slapped, then a slide/bolt/charging-handle cycle only on empty reloads;
+      HUD stages show MAG OUT / MAG IN / SEATING / CHARGING
 - [x] Rework the HUD and pause/settings menu layout: top-left match strip,
       segmented vitals with spawn-shield countdown, weapon-tab/ammo panel with
       staged reload, and a two-column SYSTEM/MATCH settings board with a live

@@ -83,6 +83,11 @@ static void Game_PlaceLocalPlayer(Game* g, int spawnIndex) {
     g->sprintBlend = 0;
     g->reloading = false;
     g->reloadTimer = 0;
+    g->reloadTotal = 0;
+    g->reloadPrevT = 0;
+    g->reloadPlayedInsert = false;
+    g->reloadPlayedCharge = false;
+    g->reloadEmpty = false;
     g->fireCd = 0;
     g->switchTimer = 0;
     g->muzzleTimer = 0;
@@ -181,6 +186,7 @@ static void Game_ResetRoundState(Game* g, int spawnIndex) {
     g->reloadTotal = 0;
     g->reloadPrevT = 0;
     g->reloadPlayedInsert = false;
+    g->reloadPlayedCharge = false;
     g->reloadEmpty = false;
     g->switchTimer = 0;
     g->adsActive = false;
@@ -827,6 +833,7 @@ static void Game_StartReload(Game* g, Weapon* w) {
     g->reloadTimer = g->reloadTotal;
     g->reloadPrevT = 0;
     g->reloadPlayedInsert = false;
+    g->reloadPlayedCharge = false;
     PlaySoundPitched(g->audio.reload, 0.95f + RandomFloat() * 0.1f);
 }
 
@@ -1127,9 +1134,15 @@ void Game_Update(Game* g, float dt) {
         float newT = 1.0f - (g->reloadTimer / g->reloadTotal);
         if (newT > 1) newT = 1;
         g->reloadPrevT = newT;
-        if (!g->reloadPlayedInsert && Weapon_ReloadInsertCrossed(prevT, newT)) {
+        if (!g->reloadPlayedInsert &&
+            Weapon_ReloadSeatCrossed(prevT, newT, g->reloadEmpty)) {
             g->reloadPlayedInsert = true;
             Audio_PlayReloadClick(&g->audio, 1.35f);
+        }
+        if (!g->reloadPlayedCharge && g->reloadEmpty &&
+            Weapon_ReloadChargeCrossed(prevT, newT)) {
+            g->reloadPlayedCharge = true;
+            Audio_PlayReloadClick(&g->audio, 0.78f);
         }
         if (g->reloadTimer <= 0) {
             int need = w->magSize - w->ammoInMag;
@@ -1675,7 +1688,8 @@ void Game_Draw(Game* g) {
             if (shotAge < 0.0f) shotAge = 999.0f;
             float switchT = ClampF(g->switchTimer / 0.35f, 0.0f, 1.0f);
             Weapon_DrawViewmodel(g->curWeapon, voff, g->muzzleTimer, reloadT,
-                                 g->adsBlend, g->gameTime, g->sprintBlend, moveRoll,
+                                 g->reloading && g->reloadEmpty, g->adsBlend,
+                                 g->gameTime, g->sprintBlend, moveRoll,
                                  shotAge, switchT);
             EndMode3D();
             EndTextureMode();
@@ -1706,6 +1720,7 @@ void Game_Draw(Game* g) {
                           : g->world.mode == WORLD_RANDOM ? "RANDOM 100" : "RANDOM 256";
     UI_DrawHUD(&g->player, w, g->weapons, g->curWeapon, g->reloading,
                g->reloading ? g->reloadPrevT : 0,
+               g->reloading && g->reloadEmpty,
                g->kills, g->score, g->gameTime, g->adsBlend, g->net.active,
                worldName);
     UI_DrawNetHud(&g->net, g->camera, g->gameTime, g->kills);

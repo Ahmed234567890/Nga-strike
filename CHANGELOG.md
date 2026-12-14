@@ -4,6 +4,99 @@ Newest first. **Every meaningful change or event gets an entry here** — featur
 fixes, bugs found, tests, design decisions, regressions and process changes.
 Documentation rules live in [`AGENTS.md`](AGENTS.md).
 
+## 2026-12-14
+
+### Random-city generation: office blocks, landmarks and interior mass
+
+- Added two designed site kinds. **Office block (kind 9)** is a solid mid-rise
+  building with a window grid, ground-floor doors, a rear crate yard, a
+  forecourt, entrance canopy, planters and a low forecourt wall. **Landmark
+  (kind 10)** is a stepped stone tower with a glass observation band, a mast and
+  a red beacon, standing in an open plaza.
+- **RANDOM 100** now forces the centre block to kind 10, giving every small city
+  a fixed orientation point. **RANDOM 256** builds a roundabout monument at the
+  central road intersection instead (with a clear ring of road around it), and
+  fills each 46 m superblock with two or three solid mid-rise buildings at the
+  diagonals plus rooftop units. The perimeter site keeps its gates and cover, so
+  the large map now reads as a built-up city rather than a grid of empty walled
+  yards.
+- `SiteKindFor` now picks from all ten gameplay kinds; the old compact kind 8 is
+  only the last-resort fallback and is never selected directly. Site retries
+  rotate through other kinds deterministically, and the fallback records kind 8
+  only if it actually places geometry.
+- `RANDOM 256` enemy spawns are rotated per seed instead of always using the
+  same four corners. The safe-open fallback now clears stale site metadata and
+  rebuilds its boxes, barrels, pickups and lamps instead of leaving a half-built
+  city behind.
+- City presentation: sidewalk/curb props and trees in planters, zebra crossings
+  on internal intersections, ground-floor doors and denser window grids on
+  solid buildings, floor bands every 2.8 m (up to 8 window rows/columns), and
+  concrete caps on low compound walls so shadowed faces read as storeys instead
+  of one flat slab.
+
+### World-gen bugs found and fixed during verification
+
+- **Kind 9 was never selected.** Its rear crate stack was offset by `0.90*hz`
+  from the building centre, which buried the inner half of every crate inside
+  the building and failed the self-overlap test on every attempt. The stack now
+  sits fully outside the rear face.
+- **Intentional contact failed the self-overlap test.** Roof lips, canopies and
+  rooftop units share faces exactly; float rounding turned some shared faces
+  into `1e-7 m` intersections. Intra-plan checks now allow a 2 cm negative
+  tolerance while still rejecting real overlaps.
+- **Office forecourt was too narrow for the nav grid.** The 1.3 m gaps beside
+  the forecourt wall left a loot pickup physically reachable but isolated in the
+  2 m nav cells. Planters were moved outward and the wall span shortened, giving
+  a >2.5 m walkable entrance.
+- **Office rear loot sat inside the footprint** at `0.92*hz`; it is now placed
+  outside the rear face.
+- **Nav line-of-sight skipped the target endpoint**, so smoothed paths could end
+  inside an occupied clearance cell. `NavSegmentClear` now samples the endpoint.
+- Updated the six fixed layout hashes and the kind limits in `tests/test_world.c`
+  and `tests/test_sites.c`; `test_sites` now requires kinds 0–7 and 9, requires
+  kind 10 on the small map, and asserts that fallback kind 8 is never used.
+
+### Staged, Call-of-Duty-style reload animation
+
+- Replaced the single reload blend with two normalised timelines: **tactical**
+  (`0.05, 0.14, 0.20, 0.32, 0.44, 0.56, 0.74, 0.81, 0.87`) and **empty**
+  (`0.03, 0.10, 0.16, 0.27, 0.38, 0.49, 0.64, 0.70, 0.75, 0.81, 0.90, 0.96`).
+  Empty reloads are 1.25× longer and use the extra time for a real charge.
+- Reload beats now read as: support hand reaches the magazine, pulls the old
+  magazine clear and drops it with a tumble, goes to the belt, carries a fully
+  modelled fresh magazine visibly back to the well, inserts it, slaps the
+  baseplate home, then (empty only) racks the pistol slide, cycles the AKR
+  charging handle or runs the sniper bolt. Tactical reloads return to the grip
+  without charging.
+- Added procedural magazine models (`DrawPistolMag`, `DrawAKRMag`,
+  `DrawSniperMag`) and a tumbling dropped-mag draw, instead of reusing a
+  detached baseplate prop.
+- Seat and charge crossing events now fire the corresponding click sounds; the
+  HUD stages the reload as `MAG OUT` / `MAG IN` / `SEATING` / `CHARGING` with an
+  `EMPTY RELOAD` / `TACTICAL RELOAD` label and a seat marker on the progress
+  bar. `UI_DrawHUD` takes the empty-reload flag so the labels match the
+  timeline.
+
+### Verification
+
+- `ninja`, `ninja nga_strike_mj`, `ninja check` and `ninja check-mj` all pass.
+  Fixed hashes: `random100` seeds 1/42/123456789 =
+  `98ab7d20fd70a906` / `f689dce1eef45fca` / `ce5820a15ae31d0c`;
+  `random256` = `c585d071a248d2c2` / `da4c56e3d2e456ec` / `0dfde34a4827eb3b`.
+- 2,000-seed scan per random mode: zero missing sites, zero sites with fewer
+  than two boxes, zero blocked player/enemy spawns and zero nav-unreachable
+  spawns, barrels, pickups or lamps. `random100` boxes range 116–154;
+  `random256` 263–346. Kinds 0–9 all appear; kind 8 never does. Minimum
+  spawn-to-box distance 2.50 m (100) and 12.57 m (256).
+- Xephyr captures verified the office facade, the centre landmark, the 256
+  mid-rise skyline/zebra crossings and the reload stages (`MAG OUT`, `MAG IN`,
+  `SEATING`, `CHARGING`). The capture build temporarily forced an empty reload,
+  slowed the clock and raised the delta-time cap; all capture-only patches were
+  removed before the final build and tests. Xephyr runs at 4–6 FPS, so stage
+  timing was checked by holding keys and sampling screenshots rather than
+  frame-perfect capture.
+- Local `nga.cfg` remains uncommitted.
+
 ## 2026-12-12
 
 ### HUD and settings-board layout

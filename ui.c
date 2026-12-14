@@ -41,7 +41,7 @@ void UI_DrawCrosshair(float gap, bool ads, bool scoped) {
 }
 
 void UI_DrawHUD(const Player* player, const Weapon* w, const Weapon* weapons,
-                int curWeapon, bool reloading, float reloadT,
+                int curWeapon, bool reloading, float reloadT, bool reloadEmpty,
                 int kills, int score, float gameTime, float adsBlend, bool mp,
                 const char* worldName) {
     int sw = GetScreenWidth(), sh = GetScreenHeight();
@@ -150,15 +150,21 @@ void UI_DrawHUD(const Player* player, const Weapon* w, const Weapon* weapons,
 
     if (reloading) {
         DrawText("RELOADING", px + 18, py + 44, 26, amber);
-        const char* phase = (reloadT < 0.35f) ? "MAG OUT" : (reloadT < 0.62f) ? "MAG IN" : "CHARGING";
+        float seatT = Weapon_ReloadSeatTime(reloadEmpty);
+        float chargeT = Weapon_ReloadChargeTime(reloadEmpty);
+        const char* phase;
+        if (reloadT < 0.30f) phase = "MAG OUT";
+        else if (reloadT < seatT) phase = "MAG IN";
+        else if (reloadEmpty && reloadT >= chargeT) phase = "CHARGING";
+        else phase = "SEATING";
         DrawText(phase, px + pw - 18 - MeasureText(phase, 11), py + 54, 11,
                  (Color){ 255, 220, 130, 230 });
         int bw = pw - 36, bx = px + 18, by = py + 100;
         DrawRectangle(bx, by, bw, 6, (Color){ 36, 40, 48, 240 });
         DrawRectangle(bx, by, (int)(bw * ClampF(reloadT, 0, 1)), 6, amber);
-        int ix = bx + (int)(bw * 0.62f);
+        int ix = bx + (int)(bw * ClampF(seatT, 0, 1));
         DrawRectangle(ix - 1, by - 3, 2, 12, RAYWHITE);
-        DrawText("STAGED RELOAD", px + 18, py + 114, 11, muted);
+        DrawText(reloadEmpty ? "EMPTY RELOAD" : "TACTICAL RELOAD", px + 18, py + 114, 11, muted);
     } else {
         const char* magTxt = TextFormat("%d", w->ammoInMag);
         DrawText(magTxt, px + 18, py + 38, 52, magCol);

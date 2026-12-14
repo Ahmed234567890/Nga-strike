@@ -52,6 +52,7 @@ typedef struct {
     float reloadTotal;
     float reloadPrevT;
     bool reloadPlayedInsert;
+    bool reloadPlayedCharge;
     bool reloadEmpty;
     float switchTimer;
     Vector3 lastHitPos;
