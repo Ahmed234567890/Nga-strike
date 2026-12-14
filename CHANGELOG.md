@@ -6,6 +6,66 @@ Documentation rules live in [`AGENTS.md`](AGENTS.md).
 
 ## 2026-12-14
 
+### GTA IV-style barrel explosions, flipbook fire and CC0 blasts
+
+- Replaced the old sphere-stack barrel explosion with a layered, time-staged
+  blast system (`Explosion` in `common.h`/`game.h`, `fx.c`/`fx.h`). Up to
+  `MAX_EXPLOSIONS` (6) blasts can be active at once; each owns 10 additive fire
+  puffs, 18 smoke/hot-smoke puffs, 12 ground-dust puffs, 18 tumbling debris
+  chunks and 36 additive spark streaks.
+- Added a **CC0 explosion flipbook** (`assets/fx_explosion.png`, 8×8 atlas,
+  64 cells, 192 px cells) and a **CC0 blast sound** (`assets/explosion.mp3`)
+  sourced through the browser from OpenGameArt while designing the effect.
+  Original files, authors, URLs, CC0 licence and modifications (resize, edge
+  colour bleed to prevent black bilinear halos, four white-mask cells, frame
+  range) are documented in [`assets/CREDITS.md`](assets/CREDITS.md). GTA Wiki
+  and GTA fandom pages returned HTTP 403 to the browser, so the visual target
+  was built from general GTA IV knowledge plus the CC0 reference frames; no
+  Rockstar/GTA assets were downloaded or used.
+- New explosion render pipeline in `FX_DrawExplosions`:
+  - a 60-frame hero flipbook (white flash → rolling orange fireball → black
+    smoke → wisps) expanding and rising over ~2.5 s;
+  - additive fire puffs over the smoke for a rolling, bloomed fireball plus a
+    short white-hot core and warm glow flash;
+  - buoyant, sorted alpha-blended smoke billboards that thicken and drift up,
+    with warm-tinted mask puffs underlighting the early smoke;
+  - a flat ground dust collar (`DrawGroundRing`) and a fast additive shockwave
+    ring, using a generated blotchy ring texture;
+  - opaque, spinning, bouncing 3D debris chunks drawn before the transparent
+    pass so smoke layers correctly, with hot metal/crust colours cooling over
+    time;
+  - additive ember streaks with bright tips and gravity/bounce;
+  - stronger blast light (`BOOM_LIGHT_TIME` 0.85 s): white-hot at ignition then
+    a decaying, flickering orange point light with a wider radius;
+  - a brief distance-attenuated screen-space white-amber flash (drawn after
+    the viewmodel, before the HUD) and a larger 2.1 m blast scorch decal.
+- Replaced the spherical explosion decal with a flat procedural soot texture
+  (`MakeScorchTex`) for large decals (`size >= 0.8 m`); small bullet/blood
+  decals stay spherical so they still read on walls.
+- `Audio_PlayExplosion` now plays the CC0 `explosion.mp3` one-shot at full
+  pitch and volume and falls back to the previous pitched sniper + AKR layers
+  if the file is missing. All audio loading still goes through
+  `LoadSoundSafe` and silent fallback.
+- Missing `fx_explosion.png` falls back to a generated soft-puff atlas; the
+  atlas loader logs its dimensions/frame count, and `FX_LoadAssets` /
+  `FX_UnloadAssets` tie texture lifetime to `Game_Init` / `Game_Unload`.
+- Added `TestExplosionLifecycle` to `tests/test_projectiles.c`: verifies pool
+  starts empty, spawn fills fire/smoke/debris/sparks, explosion expires after
+  its lifetime, overfilling keeps exactly `MAX_EXPLOSIONS` active slots, and
+  origins/velocities stay finite.
+- Verified: `ninja`, `ninja nga_strike_mj`, `ninja check`, `ninja check-mj`
+  all pass. Live Xephyr session on Classic (`--no-ai`, fov 80 for a
+  representative view) captured `nga_shot_*.png` frames at 3–5 FPS showing
+  the initial ground light/flash, orange rolling fireball, debris and spark
+  arcs, black smoke column, late smoke dissipation and soot mark; a second
+  test fired two barrels back-to-back and confirmed both render together and
+  the following frames restore normal alpha/depth state. A debug-only
+  F9 slow-motion/F10 teleport-detonate hook was used for these captures and
+  removed before rebuilding the release binaries. Xephyr logs the missing
+  audio device (all sounds fall back there), so the MP3 path was verified by
+  `LoadSoundSafe` file loading in the log, not by listening in Xephyr.
+  Commit: pending.
+
 ### Random-city generation: office blocks, landmarks and interior mass
 
 - Added two designed site kinds. **Office block (kind 9)** is a solid mid-rise

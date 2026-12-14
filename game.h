@@ -23,6 +23,7 @@ typedef struct {
     DamageIndicator dmgInds[MAX_DAMAGE_INDICATORS];
     DamageNumber dmgNums[MAX_DAMAGE_NUMBERS];
     Particle particles[MAX_PARTICLES];
+    Explosion explosions[MAX_EXPLOSIONS];
     Tracer tracers[MAX_TRACERS];
     Projectile projectiles[MAX_PROJECTILES];
     Decal decals[MAX_DECALS];

@@ -120,6 +120,7 @@ void Game_Init(Game* g, const Settings* initialSettings) {
     g->phys = Phys_Create(&g->world, 1, 0);
     g->worldEpoch = 1;
     DamageFX_Init(g->dmgInds, MAX_DAMAGE_INDICATORS, g->dmgNums, MAX_DAMAGE_NUMBERS);
+    FX_LoadAssets();
     FX_Init(g->particles, MAX_PARTICLES, g->tracers, MAX_TRACERS, g->decals, MAX_DECALS);
     Audio_Init(&g->audio);
     Shadow_Init(&g->shadow);
@@ -218,6 +219,7 @@ static void Game_ResetRoundState(Game* g, int spawnIndex) {
 
     DamageFX_Init(g->dmgInds, MAX_DAMAGE_INDICATORS, g->dmgNums, MAX_DAMAGE_NUMBERS);
     FX_Init(g->particles, MAX_PARTICLES, g->tracers, MAX_TRACERS, g->decals, MAX_DECALS);
+    FX_InitExplosions(g->explosions, MAX_EXPLOSIONS);
     Net_ResetRound(&g->net);
 }
 
@@ -350,13 +352,13 @@ static void ExplodeBarrel(Game* g, int idx, Vector3 hitPos, int credit, bool fro
     b->alive = false;
     b->respawnTimer = BARREL_RESPAWN_TIME;
     Vector3 c = { b->position.x, 0.9f, b->position.z };
-    FX_SpawnExplosion(g->particles, MAX_PARTICLES, c, 5);
-    FX_AddDecal(g->decals, MAX_DECALS, (Vector3){ c.x, 0.10f, c.z }, 1.8f, (Color){ 15, 12, 10, 230 }, &g->decalCursor);
+    FX_SpawnExplosion(g->explosions, MAX_EXPLOSIONS, g->particles, MAX_PARTICLES, c, 5);
+    FX_AddDecal(g->decals, MAX_DECALS, (Vector3){ c.x, 0.10f, c.z }, 2.1f, (Color){ 14, 11, 9, 235 }, &g->decalCursor);
     Audio_PlayExplosion(&g->audio);
     g->trauma = fminf(1.0f, g->trauma + 1.0f);
     // bright blast light for a few frames: lights walls/enemies and is fed
     // into the lit shader as a forced point light (respects lamp shadows)
-    g->boomTimer = 0.42f;
+    g->boomTimer = BOOM_LIGHT_TIME;
     g->boomPos = c;
     (void)hitPos;
     // host (or single-player): enemies live here, damage them and tell clients
@@ -1127,6 +1129,7 @@ void Game_Update(Game* g, float dt) {
     g->damageFlash -= dt; g->hitMarkerTimer -= dt; g->switchTimer -= dt;
     DamageFX_Update(g->dmgInds, g->dmgNums, MAX_DAMAGE_INDICATORS, MAX_DAMAGE_NUMBERS, dt);
     FX_Update(g->particles, MAX_PARTICLES, g->tracers, MAX_TRACERS, g->decals, MAX_DECALS, dt);
+    FX_UpdateExplosions(g->explosions, MAX_EXPLOSIONS, dt);
 
     if (g->reloading) {
         float prevT = g->reloadPrevT;
@@ -1503,10 +1506,18 @@ static void GatherLights(Game* g, PointLight* out, int* count) {
         c++;
     }
     if (g->boomTimer > 0 && c < 16) {
-        // barrel explosion blast: bright, warm, wide - second only to muzzle
+        // barrel explosion blast: white-hot at ignition, then a decaying
+        // orange flicker with a little noise so walls pulse like firelight.
+        float rel = ClampF(g->boomTimer / BOOM_LIGHT_TIME, 0.0f, 1.0f);
+        float age = BOOM_LIGHT_TIME - g->boomTimer;
+        float fade = powf(rel, 1.6f);
+        float flick = 0.84f + 0.20f * sinf(age * 54.0f) * cosf(age * 21.0f)
+                    + 0.10f * sinf(age * 127.0f + 1.3f);
+        if (flick < 0.42f) flick = 0.42f;
+        float inten = fade * flick;
         cand[c].l.pos = g->boomPos;
-        cand[c].l.color = (Vector3){ 2.1f, 1.15f, 0.45f };
-        cand[c].l.radius = 14.0f;
+        cand[c].l.color = (Vector3){ 3.0f * inten, 1.55f * inten, 0.55f * inten };
+        cand[c].l.radius = 12.0f + 6.0f * rel;
         cand[c].l.lampIndex = -1;
         cand[c].d2 = -0.5f;
         c++;
@@ -1651,6 +1662,7 @@ void Game_Draw(Game* g) {
     Net_DrawBodies(&g->net, g->gameTime, true); // remote players (lit pass)
     if (lit) Shadow_Release(&g->shadow);
     Game_DrawProjectiles(g);
+    FX_DrawExplosions(g->explosions, MAX_EXPLOSIONS, g->camera);
     FX_Draw(g->particles, MAX_PARTICLES, g->tracers, MAX_TRACERS, g->decals, MAX_DECALS);
     if (g->lastHitTimer > 0) {
         float t = g->lastHitTimer / 0.35f;
@@ -1703,6 +1715,27 @@ void Game_Draw(Game* g) {
         Weapon_DrawScopeOverlay();
     }
 
+    // Blast flash: a short screen-space white-amber wash scaled by distance.
+    // It sits after the viewmodel so the whole frame flashes, but before the
+    // HUD so vitals and ammo stay readable.
+    {
+        float flash = 0.0f;
+        for (int i = 0; i < MAX_EXPLOSIONS; i++) {
+            const Explosion* e = &g->explosions[i];
+            if (!e->active || e->age >= 0.18f) continue;
+            float d = Vector3Distance(e->origin, g->camera.position);
+            float atten = ClampF(1.0f - d / 36.0f, 0.0f, 1.0f);
+            float a = 1.0f - e->age / 0.18f;
+            a = a * a * atten;
+            if (a > flash) flash = a;
+        }
+        if (flash > 0.002f) {
+            int sw = GetScreenWidth(), sh = GetScreenHeight();
+            DrawRectangle(0, 0, sw, sh,
+                          (Color){ 255, 243, 220, (unsigned char)(flash * 205.0f) });
+        }
+    }
+
     UI_DrawDamageVignette(g->damageFlash, g->player.health);
     // subtle vignette (post-3D overlay: cannot affect world rendering)
     {
@@ -1741,6 +1774,7 @@ void Game_Unload(Game* g) {
     g->phys = NULL;
     Net_Shutdown(&g->net);
     Shadow_Unload(&g->shadow);
+    FX_UnloadAssets();
     Audio_Unload(&g->audio);
     if (g->viewRTok) { UnloadRenderTexture(g->viewRT); g->viewRTok = false; }
 }

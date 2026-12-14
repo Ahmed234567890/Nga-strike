@@ -268,6 +268,12 @@
       staged reload, and a two-column SYSTEM/MATCH settings board with a live
       map/FPS header
 - [x] Weapon viewmodel and first-person animation pass (see above)
+- [x] GTA IV-style barrel explosion pass: CC0 60-frame flipbook fire/smoke
+      hero, additive fire lobes and glow flash, buoyant sorted smoke, flat dust
+      collar + ground shockwave, 3D tumbling debris, ember streaks, flickering
+      white-to-orange blast light, screen-space flash, flat soot decal and a
+      CC0 `explosion.mp3` with sample fallback; `assets/CREDITS.md` records
+      provenance; `TestExplosionLifecycle` covers pool fill/expiry/bounds
 - [ ] Remaining procedural animation, graphics and weapon polish
 - [ ] Wire enemy capsules into live physics (model supports them; only local
       player slot 0 is active today)

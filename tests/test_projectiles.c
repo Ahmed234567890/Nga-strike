@@ -193,6 +193,55 @@ static void TestCorpseShot(void) {
 }
 #endif
 
+// Explosion state is pure simulation data (the flipbook only loads during a
+// real render pass). Verify the pool fills, expires and never overruns.
+static void TestExplosionLifecycle(void) {
+    Game g;
+    memset(&g, 0, sizeof(g));
+    FX_InitExplosions(g.explosions, MAX_EXPLOSIONS);
+    int active = 0;
+    for (int i = 0; i < MAX_EXPLOSIONS; i++) if (g.explosions[i].active) active++;
+    CHECK(active == 0, "explosion pool starts empty");
+
+    Vector3 at = { 2.0f, 0.9f, -3.0f };
+    FX_SpawnExplosion(g.explosions, MAX_EXPLOSIONS, g.particles, MAX_PARTICLES, at, 5);
+    active = 0;
+    for (int i = 0; i < MAX_EXPLOSIONS; i++) if (g.explosions[i].active) active++;
+    CHECK(active == 1, "one explosion becomes active, got %d", active);
+    const Explosion* e = &g.explosions[0];
+    CHECK(e->life > 0.0f, "explosion has a lifetime");
+    CHECK(e->fire[0].life > 0.0f, "fire puffs spawned");
+    CHECK(e->smoke[0].life > 0.0f, "smoke puffs spawned");
+    CHECK(e->debris[0].life > 0.0f, "debris spawned");
+    CHECK(e->sparks[0].life > 0.0f, "sparks spawned");
+
+    for (int i = 0; i < 8 * 60; i++) FX_UpdateExplosions(g.explosions, MAX_EXPLOSIONS, 1.0f / 60.0f);
+    active = 0;
+    for (int i = 0; i < MAX_EXPLOSIONS; i++) if (g.explosions[i].active) active++;
+    CHECK(active == 0, "explosion expires after its lifetime");
+
+    // Overfill the pool: active count must stay bounded and positions finite.
+    for (int s = 0; s < MAX_EXPLOSIONS + 4; s++) {
+        Vector3 p = { (float)s, 0.9f, -(float)s };
+        FX_SpawnExplosion(g.explosions, MAX_EXPLOSIONS, g.particles, MAX_PARTICLES, p, 4);
+    }
+    active = 0;
+    for (int i = 0; i < MAX_EXPLOSIONS; i++) {
+        if (!g.explosions[i].active) continue;
+        active++;
+        CHECK(isfinite(g.explosions[i].origin.x + g.explosions[i].origin.z),
+              "explosion origin stays finite");
+        CHECK(isfinite(g.explosions[i].debris[0].velocity.x),
+              "debris velocity stays finite");
+    }
+    CHECK(active == MAX_EXPLOSIONS,
+          "overfilled pool keeps exactly %d slots, got %d", MAX_EXPLOSIONS, active);
+    for (int i = 0; i < 10 * 60; i++) FX_UpdateExplosions(g.explosions, MAX_EXPLOSIONS, 1.0f / 60.0f);
+    active = 0;
+    for (int i = 0; i < MAX_EXPLOSIONS; i++) if (g.explosions[i].active) active++;
+    CHECK(active == 0, "overfilled pool expires cleanly");
+}
+
 int main(void) {
     printf("== projectiles (%s) ==\n",
 #ifdef NGA_WITH_MUJOCO
@@ -207,6 +256,7 @@ int main(void) {
     TestWorldWall();
     TestGroundImpact();
     TestLifeExpiry();
+    TestExplosionLifecycle();
 #ifdef NGA_WITH_MUJOCO
     TestCorpseShot();
 #else

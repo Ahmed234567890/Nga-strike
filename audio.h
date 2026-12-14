@@ -14,6 +14,7 @@ typedef struct {
     Sound enemyHurt;  // may be missing on disk -> fallback at play time
     Sound enemyDie;
     Sound playerHurt;
+    Sound explosion;  // CC0 blast one-shot, falls back to pitched sniper
     Sound pickup;     // may alias missing hit -> fallback at play time
     Sound shotSounds[WEAPON_COUNT];
     float masterVolume;

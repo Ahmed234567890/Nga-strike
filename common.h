@@ -40,6 +40,17 @@
 #define MAX_PARTICLES         256
 #define MAX_TRACERS           32
 #define MAX_DECALS            64
+#define MAX_EXPLOSIONS        6
+#define EXPLOSION_FIRE_PUFFS  10
+#define EXPLOSION_SMOKE_PUFFS 18
+#define EXPLOSION_DUST_PUFFS  12
+#define EXPLOSION_DEBRIS      18
+#define EXPLOSION_SPARKS      36
+#define EXPLOSION_ATLAS_FRAMES 64
+#define EXPLOSION_ATLAS_COLS   8
+#define EXPLOSION_ATLAS_ROWS   8
+#define EXPLOSION_FLAME_FRAMES 60
+#define BOOM_LIGHT_TIME       0.85f
 #define PICKUP_RESPAWN_TIME   15.0f
 #define PICKUP_HEALTH_AMOUNT  35.0f
 #define PICKUP_AMMO_AMOUNT    45
@@ -225,6 +236,68 @@ typedef struct {
     float   gravity;
     float   drag;
 } Particle;
+
+// ---- Explosion effects ----------------------------------------------------
+// A barrel blast is more than a stack of coloured spheres: a rolling fireball,
+// buoyant smoke, a ground shockwave, metal chunks and embers each follow their
+// own motion. The fireball itself is a flipbook from a CC0 texture atlas; the
+// puffs, debris and sparks are simulated in world space so the result still
+// reads as 3D while the camera moves.
+
+typedef struct {
+    Vector3 position;
+    Vector3 velocity;
+    float   age;        // counts up from spawn, including the delay
+    float   life;       // active duration after `delay`
+    float   delay;      // stagger for smoke/dust
+    float   size0;
+    float   size1;
+    float   rot;        // radians
+    float   spin;
+    float   drag;
+    float   gravity;    // positive = buoyant smoke, negative = falling dust
+    float   alpha;      // peak opacity
+    int     frame;      // first atlas frame
+    int     frameCount; // 1 = static sprite
+    float   fps;        // frame advance for animated puffs
+    Color   tint;
+    bool    additive;
+} ExplosionPuff;
+
+typedef struct {
+    Vector3 position;
+    Vector3 velocity;
+    float   age;
+    float   life;
+    float   size;
+    float   rx, ry, rz;
+    float   spinX, spinY, spinZ;
+    float   hot;        // 1 = still glowing, fades to cold metal
+    Color   color;
+} ExplosionDebris;
+
+typedef struct {
+    Vector3 position;
+    Vector3 velocity;
+    float   age;
+    float   life;
+    float   size;
+    Color   color;
+} ExplosionSpark;
+
+typedef struct {
+    bool    active;
+    Vector3 origin;
+    float   age;
+    float   life;
+    float   power;
+    float   seed;
+    ExplosionPuff   fire[EXPLOSION_FIRE_PUFFS];
+    ExplosionPuff   smoke[EXPLOSION_SMOKE_PUFFS];
+    ExplosionPuff   dust[EXPLOSION_DUST_PUFFS];
+    ExplosionDebris debris[EXPLOSION_DEBRIS];
+    ExplosionSpark  sparks[EXPLOSION_SPARKS];
+} Explosion;
 
 typedef struct {
     Vector3 start;

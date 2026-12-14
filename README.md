@@ -11,10 +11,10 @@ Play solo against AI enemies, or jump into a LAN match with up to 4 players — 
 - **Verified, shareable layouts** — every random city has a numeric seed and a 64-bit layout hash. Copy the seed from the menu or launch with `--world` / `--seed`; hosts send the hash so clients can verify they rebuilt the same city.
 - **Enemy AI with personality** — patrol / chase / strafe / cover / flee behavior, three combat roles (assault, marksman, rusher), elite variants, melee charges with a visible wind-up, and helmets you can shoot off. Each role carries a distinct rifle, SMG or marksman sniper with its own range, cadence, sound and visible magazine reload. Bots steer and wall-follow around cover, and request a coarse A* path when local steering gets stuck.
 - **Proper hit zones** — head, torso, leg, and helmet hitboxes with damage numbers, hitmarkers, and headshot streak bonuses.
-- **Explosive barrels** — shoot them to clear a room. They hurt you too.
+- **Explosive barrels** — shoot them to clear a room. The blast is a layered GTA-style effect: a CC0 fire/smoke flipbook, additive rolling fire and glow, buoyant smoke, a ground dust collar and shockwave ring, tumbling metal debris, ember streaks, a strong flickering blast light, a brief screen flash and a flat soot scorch. They hurt you too.
 - **Pickups** — health and ammo crates that respawn on a timer. Random cities scatter them through sites and around the road network, and generation checks that every one is reachable.
 - **Movement** — sprint, jump, aim-down-sights with per-weapon world FOV and sensitivity, and a spawn shield after respawning. The first-person gun keeps its own fixed FOV, so the ADS world zoom does not balloon the model.
-- **Rendering** — dynamic shadow maps (off / low / high / ultra) that follow the player across 256 m maps, with slope-scaled bias, contact AO, colored point lights and specular pools, height/distance fog, particles, tracers, bullet decals and fully modelled first-person viewmodels with articulated hands, slide/bolt/reload/switch animation. The sky sun and its glow track the shadow light, so the visible sun always matches the shadows. Bots outside the view frustum are culled and distant bots use a cheaper model; random-map sun shadows use a lightweight caster pass while Classic keeps the full lit-shadow pass.
+- **Rendering** — dynamic shadow maps (off / low / high / ultra) that follow the player across 256 m maps, with slope-scaled bias, contact AO, colored point lights and specular pools, height/distance fog, particles, tracers, bullet decals, layered barrel explosions and fully modelled first-person viewmodels with articulated hands, slide/bolt/reload/switch animation. The sky sun and its glow track the shadow light, so the visible sun always matches the shadows. Bots outside the view frustum are culled and distant bots use a cheaper model; random-map sun shadows use a lightweight caster pass while Classic keeps the full lit-shadow pass.
 - **HUD** — a top-left match strip (kills, score, timer and the live map name), a bottom-left vitals panel with a 16-segment health bar, wound state and spawn-shield countdown, and a bottom-right weapon block with ammo-state slot tabs, a large magazine/reserve readout, magazine bar and staged reload progress. Hitmarkers, headshot banners and directional damage indicators sit on top.
 
 ## Maps
@@ -296,6 +296,31 @@ Run it **from the project directory**: sound files and `nga.cfg` are loaded rela
   into view and animate the magazine, support hand, slide/charging handle and
   the sniper's bolt hand.
 
+### Explosion effects
+
+Barrel blasts are built from several independent layers rather than one
+particle type:
+
+- a 60-frame CC0 flipbook (`assets/fx_explosion.png`) plays the hero blast:
+  white flash, rolling orange fireball, black smoke and wisps;
+- additive fire puffs and a short white-hot/warm glow flash bloom over the
+  smoke, so the fireball keeps a hot core while the outer cloud darkens;
+- alpha-blended smoke billboards are sorted back-to-front, rise buoyantly and
+  fade over ~3-5 s; warm white-mask puffs underlight the early soot;
+- a flat dust collar and a fast additive shockwave ring expand along the
+  ground; a flat procedural soot decal marks the blast point;
+- opaque 3D debris chunks tumble, arc and bounce with hot colours cooling to
+  soot, while additive spark streaks and ember tips fly out under gravity;
+- the blast point light is bright white-orange at ignition, then flickers and
+  decays for 0.85 s; a brief screen-space white-amber flash and camera shake
+  sell the impact when the blast is close.
+
+The atlas and blast sound are CC0; see [`assets/CREDITS.md`](assets/CREDITS.md)
+for authors, source URLs and the modifications made. If the atlas is missing
+the game falls back to a generated soft-puff texture; if `explosion.mp3` is
+missing it falls back to pitched shot samples. Both paths keep the default
+build self-contained.
+
 ### Lighting and shadows
 
 - The sun is a fixed south-west three-quarter key light. Its shadow volume
@@ -354,7 +379,8 @@ and client sync run normally.
 | `pickup.c` / `pickup.h` | Health / ammo pickups |
 | `world.c` / `world.h` | Classic arena, deterministic city generation, collision, connectivity checks and rendering |
 | `shadows.c` / `shadows.h` | Shadow maps and lit shaders |
-| `fx.c`, `damage_fx.c` | Particles, tracers, decals, damage numbers and indicators |
+| `fx.c`, `damage_fx.c` | Particles, tracers, decals, explosion flipbook/fire/smoke/debris, damage numbers and indicators |
+| `assets/` | CC0 explosion atlas and blast sound; see `assets/CREDITS.md` |
 | `audio.c` / `audio.h` | Sound loading and playback helpers |
 | `ui.c` / `ui.h` | HUD, pause/settings menu, multiplayer overlay |
 | `settings.c` / `settings.h` | Persistent settings (`nga.cfg`) |
@@ -366,6 +392,7 @@ and client sync run normally.
 ## Notes
 
 - Optional sounds `hit.mp3`, `enemy_hurt.mp3` and `pickup.mp3` are not bundled. The game logs `Missing sound: ... (using silent fallback)` and keeps going — drop the files in the project folder to enable those events.
+- `assets/fx_explosion.png` and `assets/explosion.mp3` are bundled CC0 assets; both are optional at runtime (generated-sprite and pitched-shot fallbacks). Provenance and modifications are listed in [`assets/CREDITS.md`](assets/CREDITS.md).
 - The world-hash fields changed the UDP wire format. Rebuild the host and every client from the same source; old and new binaries are not compatible. A `MAP HASH MISMATCH` warning means the rebuilt layouts diverged — it is diagnostic, not an automatic repair.
 - See [`CHANGELOG.md`](CHANGELOG.md) for documented changes and [`AGENTS.md`](AGENTS.md) for documentation, build and commit conventions.
 - See [`TODO.md`](TODO.md) for the improvement plan and known future work.

@@ -56,6 +56,7 @@ void Audio_Init(Audio* a) {
     a->enemyHurt  = LoadSoundSafe("enemy_hurt.mp3");
     a->enemyDie   = LoadSoundSafe("enemy_die.mp3");
     a->playerHurt = LoadSoundSafe("player_hurt.mp3");
+    a->explosion  = LoadSoundSafe("explosion.mp3");
     // pickup: prefer dedicated file if present, else silent (fallback plays reload)
     a->pickup     = LoadSoundSafe("pickup.mp3");
 
@@ -77,6 +78,7 @@ void Audio_SetVolumes(Audio* a) {
     if (SoundLoaded(a->enemyDie))   SetSoundVolume(a->enemyDie, 0.65f);
     if (SoundLoaded(a->playerHurt)) SetSoundVolume(a->playerHurt, 0.70f);
     if (SoundLoaded(a->pickup))     SetSoundVolume(a->pickup, 0.55f);
+    if (SoundLoaded(a->explosion))  SetSoundVolume(a->explosion, 0.95f);
 }
 
 void Audio_ApplyMaster(Audio* a) {
@@ -117,8 +119,10 @@ void Audio_PlayReloadClick(Audio* a, float pitch) {
 }
 
 void Audio_PlayExplosion(Audio* a) {
-    if (SoundLoaded(a->shotSniper)) { PlaySoundPitched(a->shotSniper, 0.55f); return; }
-    if (SoundLoaded(a->shotAKR)) PlaySoundPitched(a->shotAKR, 0.6f);
+    if (SoundLoaded(a->explosion)) { PlaySoundPitched(a->explosion, 1.0f); return; }
+    // Procedural fallback: a low, long sniper crack plus a short AKR transient.
+    if (SoundLoaded(a->shotSniper)) PlaySoundPitched(a->shotSniper, 0.55f);
+    if (SoundLoaded(a->shotAKR)) PlaySoundPitched(a->shotAKR, 0.60f);
 }
 
 void Audio_PlayEnemyHurt(Audio* a, float pitch) {
@@ -144,6 +148,7 @@ void Audio_Unload(Audio* a) {
     UnloadSoundSafe(&a->enemyHurt);
     UnloadSoundSafe(&a->enemyDie);
     UnloadSoundSafe(&a->playerHurt);
+    UnloadSoundSafe(&a->explosion);
     UnloadSoundSafe(&a->pickup);
     // shotSounds are aliases/views only; do not unload.
 }
