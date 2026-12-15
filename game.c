@@ -340,6 +340,57 @@ static void SpawnPlayerRagdoll(Game* g) {
                   &style, seed);
 }
 
+// ---- Cheat helpers -------------------------------------------------------
+// Toggling fly must hand the character back to the collision/physics layer at
+// the current position; otherwise MuJoCo keeps simulating the old body and the
+// next Player_Update snaps the camera back to it.
+void Game_SetCheatFly(Game* g, bool on) {
+    if (!g || g->net.active) on = false;
+    if (g->cheatFly == on) return;
+    g->cheatFly = on;
+    g->player.velocity = (Vector3){ 0, 0, 0 };
+    g->player.grounded = false;
+    if (!on && g->phys)
+        Phys_TeleportPlayer(g->phys, 0, g->player.position, g->yaw);
+}
+
+void Game_CheatReset(Game* g) {
+    if (!g) return;
+    Game_SetCheatFly(g, false);
+    g->cheatOneHit = false;
+    g->cheatGod = false;
+    g->cheatInfAmmo = false;
+    g->cheatSuperSpeed = false;
+    g->cheatNoRecoil = false;
+    g->player.speedMul = 1.0f;
+}
+
+void Game_CheatHeal(Game* g) {
+    if (!g) return;
+    g->player.health = PLAYER_MAX_HEALTH;
+    for (int i = 0; i < WEAPON_COUNT; i++) {
+        g->weapons[i].ammoInMag = g->weapons[i].magSize;
+        g->weapons[i].ammoReserve = g->weapons[i].reserveMax;
+    }
+}
+
+void Game_CheatKillAll(Game* g) {
+    if (!g) return;
+    for (int i = 0; i < MAX_ENEMIES; i++) {
+        Enemy* e = &g->enemies[i];
+        if (!e->alive) continue;
+        HitResult r = Enemy_ApplyDamage(e, 1000000.0f, HIT_TORSO);
+        if (!r.killed) continue;
+        PlaySoundPitched(g->audio.enemyDie, 0.9f + RandomFloat() * 0.2f);
+        FX_SpawnBlood(g->particles, MAX_PARTICLES, e->position, 10);
+        FX_AddDecal(g->decals, MAX_DECALS,
+                    (Vector3){ e->position.x, 0.10f, e->position.z },
+                    0.5f, (Color){ 140, 10, 10, 180 }, &g->decalCursor);
+        Vector3 ragDir = { sinf((float)i * 1.7f), 0.25f, cosf((float)i * 1.7f) };
+        SpawnEnemyRagdoll(g, i, e->position, ragDir, 24.0f);
+    }
+}
+
 static BoundingBox BarrelBox(const Barrel* b) {
     Vector3 h = { b->radius, 0.65f, b->radius };
     Vector3 c = { b->position.x, 0.65f, b->position.z };
@@ -557,6 +608,21 @@ static void Game_ApplyBulletHit(Game* g, Projectile* p, int hitType,
     else if (zone == HIT_HELMET) dmg = 12.0f;
     if (p->weapon != 2 && distance > 25.0f)
         dmg *= ClampF(1.0f - (distance - 25.0f) * 0.01f, 0.6f, 1.0f);
+
+    // Solo one-hit-kill cheat: a helmet still pops, but the round carries
+    // through and the hit resolves as a lethal headshot. Forcing the zone
+    // away from HIT_HELMET is what stops Enemy_ApplyDamage from absorbing it.
+    if (g->cheatOneHit && !g->net.active) {
+        if (zone == HIT_HELMET && e->hasHelmet) {
+            e->hasHelmet = false;
+            g->helmetPops++;
+            Vector3 hp = { e->position.x, e->position.y + 0.9f, e->position.z };
+            FX_SpawnHelmetPop(g->particles, MAX_PARTICLES, hp);
+            Audio_PlayHelmetPing(&g->audio);
+        }
+        zone = HIT_HEAD;
+        dmg = fmaxf(e->health, 1.0f) + 1.0f;
+    }
 
     if (g->net.active && g->net.mode == NET_CLIENT) {
         g->hits++;
@@ -793,7 +859,7 @@ static void Game_DrawProjectiles(const Game* g) {
 static void Game_Fire(Game* g, Weapon* w, Vector3 forward) {
     g->fireCd = w->fireRate;
     g->muzzleTimer = MUZZLE_FLASH_TIME;
-    w->ammoInMag--;
+    if (!(g->cheatInfAmmo && !g->net.active)) w->ammoInMag--;
     g->shots++;
     g->net.pendingShot = true; // clients/host peers see a muzzle event this tick
     Audio_PlayShot(&g->audio, g->curWeapon, 0.96f + RandomFloat() * 0.08f);
@@ -817,9 +883,11 @@ static void Game_Fire(Game* g, Weapon* w, Vector3 forward) {
     FX_SpawnCasing(g->particles, MAX_PARTICLES, muzzle, right);
     g->trauma = fminf(1.0f, g->trauma + (g->curWeapon == 2 ? 0.22f : 0.06f));
 
-    g->pitch += w->recoilPitch * RandRange(0.9f, 1.3f);
-    g->yaw += (RandomFloat() - 0.5f) * w->recoilYaw;
-    g->recoilBack += w->recoilBack;
+    if (!(g->cheatNoRecoil && !g->net.active)) {
+        g->pitch += w->recoilPitch * RandRange(0.9f, 1.3f);
+        g->yaw += (RandomFloat() - 0.5f) * w->recoilYaw;
+        g->recoilBack += w->recoilBack;
+    }
     if (g->net.active && g->net.mode == NET_CLIENT) {
         // let the host's AI hear the shot (enemies are simulated there)
         Net_SendNoise(&g->net, g->player.position);
@@ -959,6 +1027,19 @@ void Game_Update(Game* g, float dt) {
     if (dt > 0.05f) dt = 0.05f;
     if (dt < 0.00001f) dt = 0.00001f;
 
+    // Cheats are a solo sandbox. As soon as a net session is live, drop every
+    // toggle so a host/client cannot accidentally keep god mode or fly.
+    if (g->net.active && (g->cheatFly || g->cheatOneHit || g->cheatGod ||
+                          g->cheatInfAmmo || g->cheatSuperSpeed || g->cheatNoRecoil))
+        Game_CheatReset(g);
+    g->player.speedMul = (g->cheatSuperSpeed && !g->net.active) ? 1.85f : 1.0f;
+    // God mode rides the existing spawn-protection gate. Enemies and barrels
+    // route every hit through Player_TakeDamage, which rejects any damage
+    // while spawnProtect is positive; topping it up each frame keeps that gate
+    // closed without a second damage path.
+    if (g->cheatGod && !g->net.active)
+        g->player.spawnProtect = fmaxf(g->player.spawnProtect, 0.5f);
+
     if (IsKeyPressed(KEY_F11)) {
         ToggleFullscreen();
         g->set.fullscreen = IsWindowFullscreen();
@@ -974,7 +1055,9 @@ void Game_Update(Game* g, float dt) {
     if (IsKeyPressed(KEY_ESCAPE)) {
         g->paused = !g->paused;
         TraceLog(LOG_INFO, "menu %s (%s)", g->paused ? "opened" : "closed",
-                 g->net.active ? "multiplayer: world keeps running" : "single-player: world paused");
+                 g->net.active ? "multiplayer: world keeps running"
+                               : (g->paused ? "single-player: world paused"
+                                            : "single-player: world resumes"));
         if (g->paused) { EnableCursor(); SetMasterVolume(g->masterVol * 0.25f); }
         else { DisableCursor(); g->mousePrimed = false; SetMasterVolume(g->masterVol); }
     }
@@ -1048,6 +1131,38 @@ void Game_Update(Game* g, float dt) {
         g->moving = false;
         g->moveSpeed = 0.0f;
         g->player.velocity = (Vector3){ 0, 0, 0 };
+    } else if (g->cheatFly && !g->net.active) {
+        // Free-flight controller: look-relative 3D movement, collision-free.
+        // Space climbs, CTRL descends, SHIFT boosts. Player.position stays the
+        // feet position, so PlayerEyePos and the camera keep working.
+        Vector3 forward3 = { cosf(g->pitch) * sinf(g->yaw), sinf(g->pitch),
+                             cosf(g->pitch) * cosf(g->yaw) };
+        Vector3 flatRight = { -cosf(g->yaw), 0.0f, sinf(g->yaw) };
+        Vector3 wish = { 0, 0, 0 };
+        if (!menuOpen) {
+            if (IsKeyDown(KEY_W)) wish = Vector3Add(wish, forward3);
+            if (IsKeyDown(KEY_S)) wish = Vector3Subtract(wish, forward3);
+            if (IsKeyDown(KEY_D)) wish = Vector3Add(wish, flatRight);
+            if (IsKeyDown(KEY_A)) wish = Vector3Subtract(wish, flatRight);
+            if (IsKeyDown(KEY_SPACE)) wish.y += 1.0f;
+            if (IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL)) wish.y -= 1.0f;
+        }
+        float wishLen = Vector3Length(wish);
+        float flySpeed = 13.0f * ((IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT)) ? 2.4f : 1.0f);
+        if (wishLen > 0.001f) wish = Vector3Scale(wish, 1.0f / wishLen);
+        Vector3 step = Vector3Scale(wish, flySpeed * dt);
+        g->player.position = Vector3Add(g->player.position, step);
+        float lim = g->world.limit;
+        g->player.position.x = ClampF(g->player.position.x, -lim, lim);
+        g->player.position.z = ClampF(g->player.position.z, -lim, lim);
+        g->player.position.y = ClampF(g->player.position.y, 0.0f, 120.0f);
+        g->player.velocity = Vector3Scale(wish, flySpeed);
+        g->player.grounded = false;
+        g->player.jumpRequested = false;
+        g->moving = wishLen > 0.001f;
+        g->moveSpeed = g->moving ? flySpeed : 0.0f;
+        g->bob = (Vector2){ 0, 0 };
+        g->bobTime = 0;
     } else {
         Player_Update(&g->player, g->world.boxes, g->world.boxCount, g->world.limit, g->yaw, dt,
                       g->adsActive, sprintWant, !menuOpen, &g->bob, &g->moving, &g->bobTime, &g->moveSpeed,
@@ -1444,15 +1559,35 @@ static void CastLampCasters(void* user) {
 
 static void Game_BakeLampShadows(Game* g) {
     if (!g->shadow.available) return;
+    // Stable slots: barrel i is ALWAYS lamp i, street lamps start at
+    // MAX_BARRELS and accents after them. The old "only living barrels" list
+    // shifted every later lamp index when a barrel died, so remaining lights
+    // sampled the wrong cube map. Reserving layout slots up front keeps the
+    // light index, baked atlas row and dynamic atlas row locked together for
+    // the lifetime of the map, independent of barrel state.
     int n = 0;
-    for (int i = 0; i < g->world.barrelCount && n < SHADOW_MAX_BAKED_LAMPS; i++) {
-        if (!g->barrels[i].alive) continue;
-        g->lampPos[n++] = (Vector3){ g->barrels[i].position.x, 1.5f, g->barrels[i].position.z };
+    for (int i = 0; i < MAX_BARRELS && n < SHADOW_MAX_BAKED_LAMPS; i++) {
+        if (i < g->world.barrelCount) {
+            Vector3 bp = g->world.barrelSpots[i];
+            g->lampPos[n++] = (Vector3){ bp.x, 1.5f, bp.z };
+        } else {
+            g->lampPos[n++] = (Vector3){ 0.0f, -1000.0f, 0.0f };
+        }
     }
-    for (int i = 0; i < g->world.streetLampCount && n < SHADOW_MAX_BAKED_LAMPS; i++)
-        g->lampPos[n++] = g->world.streetLamps[i];
-    for (int i = 0; i < g->world.accentLampCount && n < SHADOW_MAX_BAKED_LAMPS; i++)
-        g->lampPos[n++] = g->world.accentLamps[i];
+    // Reserve every layout slot, including the ones a small random map leaves
+    // empty, so accent floods never slide down into a street-lamp atlas row.
+    for (int i = 0; i < WORLD_MAX_STREET_LAMPS && n < SHADOW_MAX_BAKED_LAMPS; i++) {
+        if (i < g->world.streetLampCount)
+            g->lampPos[n++] = g->world.streetLamps[i];
+        else
+            g->lampPos[n++] = (Vector3){ 0.0f, -1000.0f, 0.0f };
+    }
+    for (int i = 0; i < WORLD_MAX_ACCENT_LAMPS && n < SHADOW_MAX_BAKED_LAMPS; i++) {
+        if (i < g->world.accentLampCount)
+            g->lampPos[n++] = g->world.accentLamps[i];
+        else
+            g->lampPos[n++] = (Vector3){ 0.0f, -1000.0f, 0.0f };
+    }
     g->lampCount = n;
     Shadow_SetWorldLimit(&g->shadow, g->world.limit);
     Shadow_BakeLamps(&g->shadow, g->lampPos, n, CastLampCasters, g);
@@ -1463,49 +1598,107 @@ static void Game_BakeLampShadows(Game* g) {
                   g->world.limit > 80.0f ? 0.62f : 0.78f);
 }
 
-// Dynamic casters for the per-frame lamp atlas: moving bodies only, drawn as
-// cheap box silhouettes -- each face is 128px, so boxes read the same as the
-// full models there while costing ~10x fewer draw calls. The static world is
-// already in the baked atlas and barrels must stay out of both so a lamp can
-// never shade its own fixture/pool.
-static void CastLampDynActors(void* user) {
+// Dynamic casters for the per-frame lamp atlas: moving bodies and loose
+// barrels, drawn as cheap box silhouettes -- each face is 128px, so boxes read
+// the same as the full models there while costing ~10x fewer draw calls. The
+// static world is already in the baked atlas. A barrel containing the current
+// lamp is skipped so a lamp can never shade its own fixture/pool; every other
+// barrel still casts a real shadow into the pool.
+static void CastLampDynActors(void* user, int lampIndex, Vector3 lightPos) {
     Game* g = (Game*)user;
+    float range = g->shadow.lampFar + 2.0f;
+    float range2 = range*range;
     Vector3 pp = g->player.position;
-    DrawCubeV((Vector3){ pp.x, pp.y + 0.50f, pp.z }, (Vector3){ 0.58f, 1.00f, 0.44f }, WHITE);
-    DrawCubeV((Vector3){ pp.x, pp.y + 1.45f, pp.z }, (Vector3){ 0.72f, 0.92f, 0.52f }, WHITE);
-    DrawCubeV((Vector3){ pp.x, pp.y + 2.06f, pp.z }, (Vector3){ 0.32f, 0.32f, 0.32f }, WHITE);
+    Vector3 pc = { pp.x, pp.y + 1.0f, pp.z };
+    if (Vector3DistanceSqr(pc, lightPos) < range2) {
+        DrawCubeV((Vector3){ pp.x, pp.y + 0.50f, pp.z }, (Vector3){ 0.58f, 1.00f, 0.44f }, WHITE);
+        DrawCubeV((Vector3){ pp.x, pp.y + 1.45f, pp.z }, (Vector3){ 0.72f, 0.92f, 0.52f }, WHITE);
+        DrawCubeV((Vector3){ pp.x, pp.y + 2.06f, pp.z }, (Vector3){ 0.32f, 0.32f, 0.32f }, WHITE);
+    }
     for (int i = 0; i < MAX_ENEMIES; i++) {
         Enemy* e = &g->enemies[i];
         if (!e->alive) continue;
+        if (Vector3DistanceSqr(e->position, lightPos) >= range2) continue;
         DrawCubeV((Vector3){ e->position.x, e->position.y + 0.85f, e->position.z },
                   (Vector3){ 0.68f, 1.70f, 0.55f }, WHITE);
+    }
+    for (int i = 0; i < MAX_BARRELS; i++) {
+        const Barrel* b = &g->barrels[i];
+        if (!b->alive) continue;
+        if (lampIndex >= 0 && lampIndex < MAX_BARRELS && lampIndex == i) continue;
+        Vector3 bp = { b->position.x, 0.72f, b->position.z };
+        if (Vector3DistanceSqr(bp, lightPos) >= range2) continue;
+        DrawCubeV(bp, (Vector3){ b->radius*2.0f, 1.30f, b->radius*2.0f }, WHITE);
     }
     Net_DrawCasterBoxes(&g->net); // remote players
 }
 
-// Collect up to 8 colored point lights for the lit shader. Muzzle flashes
-// always make the cut (gameplay readability); everything else competes by
-// distance so the 8 slots go to what the camera can actually see. Baked
-// static lights carry a lampIndex so the shader can sample their shadows.
+// Collect every map light plus the handful of transient lights (muzzle
+// flashes, barrel blasts, enemy muzzle flashes). There is no nearest-N
+// culling: all barrels, street lamps and accent floods are uploaded every
+// frame, each with its own static + dynamic cube shadow. The shader skips a
+// light's shadow taps when the receiver is outside its radius, so distant map
+// lights cost a cheap distance check rather than a cube lookup.
 static void GatherLights(Game* g, PointLight* out, int* count) {
-    if (!g->set.pointLights) { *count = 0; return; }
+    *count = 0;
+    if (!g->set.pointLights) return;
+    int n = 0;
     Vector3 camPos = g->camera.position;
 
-    struct { PointLight l; float d2; } cand[16];
-    int c = 0;
+    // Map lights first. Their lampIndex is the stable bake slot, so a dead or
+    // respawning barrel can never shift a street lamp onto another cube map.
+    for (int i = 0; i < MAX_BARRELS && n < SHADOW_MAX_LIGHTS; i++) {
+        const Barrel* b = &g->barrels[i];
+        if (!b->alive || i >= g->lampCount) continue;
+        PointLight l;
+        l.pos = g->lampPos[i];
+        l.color = (b->health < BARREL_HEALTH * 0.5f)
+                ? (Vector3){ 2.10f, 0.55f, 0.22f }
+                : (Vector3){ 2.35f, 1.30f, 0.48f };
+        l.radius = 4.8f;
+        l.lampIndex = i;
+        l.dynSlot = -1;
+        out[n++] = l;
+    }
+    int streetBase = MAX_BARRELS;
+    for (int i = 0; i < g->world.streetLampCount && n < SHADOW_MAX_LIGHTS; i++) {
+        int li = streetBase + i;
+        PointLight l;
+        l.pos = (li < g->lampCount) ? g->lampPos[li] : g->world.streetLamps[i];
+        l.color = (Vector3){ 1.35f, 1.52f, 2.10f }; // cool moonlight-white
+        l.radius = 10.5f;
+        l.lampIndex = li;
+        l.dynSlot = -1;
+        out[n++] = l;
+    }
+    int accentBase = MAX_BARRELS + WORLD_MAX_STREET_LAMPS;
+    for (int i = 0; i < g->world.accentLampCount && n < SHADOW_MAX_LIGHTS; i++) {
+        int li = accentBase + i;
+        PointLight l;
+        l.pos = (li < g->lampCount) ? g->lampPos[li] : g->world.accentLamps[i];
+        l.color = (i == 0) ? (Vector3){ 0.75f, 2.20f, 2.80f }  // cyan flood
+                           : (Vector3){ 1.65f, 1.15f, 2.75f }; // violet flood
+        l.radius = (i == 0) ? 13.0f : 12.0f;
+        l.lampIndex = li;
+        l.dynSlot = -1;
+        out[n++] = l;
+    }
 
-    if (g->muzzleTimer > 0 && c < 16) {
+    // Transient lights fill the remaining slots. They are intentionally kept
+    // after the map lights so a busy firefight can never evict a street lamp.
+    if (g->muzzleTimer > 0 && n < SHADOW_MAX_LIGHTS) {
         Vector3 fwd = Vector3Normalize(Vector3Subtract(g->camera.target, g->camera.position));
         Vector3 p = Vector3Add(camPos, Vector3Scale(fwd, 1.0f));
         p.y -= 0.15f;
-        cand[c].l.pos = p;
-        cand[c].l.color = (Vector3){ 1.55f, 1.15f, 0.62f };
-        cand[c].l.radius = 7.5f;
-        cand[c].l.lampIndex = -1;
-        cand[c].d2 = -1.0f; // always first
-        c++;
+        PointLight l;
+        l.pos = p;
+        l.color = (Vector3){ 4.20f, 2.80f, 1.30f };
+        l.radius = 9.0f;
+        l.lampIndex = -1;
+        l.dynSlot = -1;
+        out[n++] = l;
     }
-    if (g->boomTimer > 0 && c < 16) {
+    if (g->boomTimer > 0 && n < SHADOW_MAX_LIGHTS) {
         // barrel explosion blast: white-hot at ignition, then a decaying
         // orange flicker with a little noise so walls pulse like firelight.
         float rel = ClampF(g->boomTimer / BOOM_LIGHT_TIME, 0.0f, 1.0f);
@@ -1515,79 +1708,31 @@ static void GatherLights(Game* g, PointLight* out, int* count) {
                     + 0.10f * sinf(age * 127.0f + 1.3f);
         if (flick < 0.42f) flick = 0.42f;
         float inten = fade * flick;
-        cand[c].l.pos = g->boomPos;
-        cand[c].l.color = (Vector3){ 3.0f * inten, 1.55f * inten, 0.55f * inten };
-        cand[c].l.radius = 12.0f + 6.0f * rel;
-        cand[c].l.lampIndex = -1;
-        cand[c].d2 = -0.5f;
-        c++;
+        PointLight l;
+        l.pos = g->boomPos;
+        l.color = (Vector3){ 7.5f * inten, 3.6f * inten, 0.9f * inten };
+        l.radius = 20.0f + 6.0f * rel;
+        l.lampIndex = -1;
+        l.dynSlot = -1;
+        out[n++] = l;
     }
-    for (int i = 0; i < MAX_ENEMIES && c < 16; i++) {
+    for (int i = 0; i < MAX_ENEMIES && n < SHADOW_MAX_LIGHTS; i++) {
         const Enemy* e = &g->enemies[i];
         if (!e->alive || e->muzzleFlash <= 0) continue;
         Vector3 d = { sinf(e->facing), 0, cosf(e->facing) };
-        cand[c].l.pos = (Vector3){ e->position.x + d.x * 1.2f, e->position.y + 0.15f, e->position.z + d.z * 1.2f };
-        cand[c].l.color = (Vector3){ 1.45f, 1.05f, 0.58f };
-        cand[c].l.radius = 7.0f;
-        cand[c].l.lampIndex = -1;
-        Vector3 dd = Vector3Subtract(cand[c].l.pos, camPos);
-        cand[c].d2 = dd.x * dd.x + dd.y * dd.y + dd.z * dd.z;
-        c++;
-    }
-    for (int i = 0; i < MAX_BARRELS && c < 16; i++) {
-        const Barrel* b = &g->barrels[i];
-        if (!b->alive) continue;
-        float dx = b->position.x - camPos.x, dz = b->position.z - camPos.z;
-        if (dx * dx + dz * dz > 40.0f * 40.0f) continue;
-        cand[c].l.pos = (Vector3){ b->position.x, 1.5f, b->position.z };
-        cand[c].l.color = (b->health < BARREL_HEALTH * 0.5f)
-                        ? (Vector3){ 1.25f, 0.33f, 0.16f }
-                        : (Vector3){ 1.05f, 0.68f, 0.27f };
-        cand[c].l.radius = 3.6f;
-        cand[c].l.lampIndex = i; // baked atlas order matches barrel order
-        cand[c].d2 = dx * dx + dz * dz;
-        c++;
-    }
-    int streetBase = g->world.barrelCount;
-    int accentBase = streetBase + g->world.streetLampCount;
-    for (int i = 0; i < g->world.streetLampCount && c < 16; i++) {
-        Vector3 lp = g->world.streetLamps[i];
-        float dx = lp.x - camPos.x, dz = lp.z - camPos.z;
-        if (dx * dx + dz * dz > 55.0f * 55.0f) continue;
-        cand[c].l.pos = lp;
-        cand[c].l.color = (Vector3){ 0.55f, 0.63f, 0.88f }; // cool moonlight-white
-        cand[c].l.radius = 8.0f;
-        cand[c].l.lampIndex = streetBase + i;
-        cand[c].d2 = dx * dx + dz * dz;
-        c++;
-    }
-    for (int i = 0; i < g->world.accentLampCount && c < 16; i++) {
-        Vector3 lp = g->world.accentLamps[i];
-        float dx = lp.x - camPos.x, dz = lp.z - camPos.z;
-        if (dx * dx + dz * dz > 45.0f * 45.0f) continue;
-        cand[c].l.pos = lp;
-        cand[c].l.color = (i == 0) ? (Vector3){ 0.42f, 1.00f, 1.25f }  // cyan flood
-                                    : (Vector3){ 0.72f, 0.58f, 1.20f }; // violet flood
-        cand[c].l.radius = (i == 0) ? 9.5f : 9.0f;
-        cand[c].l.lampIndex = accentBase + i;
-        cand[c].d2 = dx * dx + dz * dz;
-        c++;
+        PointLight l;
+        l.pos = (Vector3){ e->position.x + d.x * 1.2f, e->position.y + 0.15f,
+                           e->position.z + d.z * 1.2f };
+        l.color = (Vector3){ 3.80f, 2.50f, 1.20f };
+        l.radius = 8.0f;
+        l.lampIndex = -1;
+        l.dynSlot = -1;
+        out[n++] = l;
     }
 
-    // selection sort (tiny N), take nearest 8
-    int n = c < 8 ? c : 8;
-    for (int i = 0; i < n; i++) {
-        int best = i;
-        for (int j = i + 1; j < c; j++)
-            if (cand[j].d2 < cand[best].d2) best = j;
-        if (best != i) { PointLight tl = cand[i].l; float td = cand[i].d2;
-                         cand[i].l = cand[best].l; cand[i].d2 = cand[best].d2;
-                         cand[best].l = tl; cand[best].d2 = td; }
-        out[i] = cand[i].l;
-    }
-    // tag each gathered light with its dynamic actor-atlas slot (0/1) if its
-    // lamp is being re-rendered this frame, so the shader can shadow moving
-    // bodies inside small light pools too
+    // Tag each map light with its dynamic actor-atlas row. All map lights get
+    // refreshed every frame, so dynSlot == lampIndex (or -1 if the atlas is
+    // unavailable / shadows are off).
     for (int i = 0; i < n; i++)
         out[i].dynSlot = (out[i].lampIndex >= 0)
                        ? Shadow_LampDynSlot(&g->shadow, out[i].lampIndex) : -1;
@@ -1634,8 +1779,8 @@ void Game_Draw(Game* g) {
         Net_DrawBodies(&g->net, g->gameTime, false);
         Shadow_EndCasterPass(&g->shadow);
 
-        // PASS 1b: dynamic actor atlas for the two nearest lamps (player +
-        // enemies cast shadows inside small light pools, per frame)
+        // PASS 1b: per-frame actor atlas for every map light (player, enemies
+        // and loose barrels cast shadows inside every light pool)
         if (g->set.pointLights)
             Shadow_UpdateLampDyn(&g->shadow, g->camera.position, g->lampPos,
                                  g->lampCount, CastLampDynActors, g);
@@ -1646,7 +1791,7 @@ void Game_Draw(Game* g) {
     World_DrawSky(g->gameTime, g->camera.position, g->world.limit, g->shadow.sunDir);
     World_DrawGrid(&g->world);
     if (lit) {
-        PointLight lights[8];
+        PointLight lights[SHADOW_MAX_LIGHTS];
         int nl = 0;
         GatherLights(g, lights, &nl);
         g->shadow.fogEnabled = g->set.fog;

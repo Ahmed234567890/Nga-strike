@@ -71,6 +71,7 @@ typedef struct {
     bool    jumpRequested; // edge-triggered, consumed by Player_Update
     float   health;
     float   spawnProtect; // seconds of damage immunity after (re)spawn
+    float   speedMul;     // cheat/runtime move multiplier (1.0 = normal)
 } Player;
 
 typedef struct {

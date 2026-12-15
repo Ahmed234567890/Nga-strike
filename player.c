@@ -8,6 +8,7 @@ void Player_Init(Player* p) {
     p->jumpRequested = false;
     p->health = PLAYER_MAX_HEALTH;
     p->spawnProtect = 0.0f;
+    p->speedMul = 1.0f;
 }
 
 void Player_Respawn(Player* p) {
@@ -17,6 +18,7 @@ void Player_Respawn(Player* p) {
     p->jumpRequested = false;
     p->health = PLAYER_MAX_HEALTH;
     p->spawnProtect = 2.0f;
+    p->speedMul = 1.0f;
 }
 
 void Player_Jump(Player* p) {
@@ -78,6 +80,8 @@ void Player_Update(Player* p, const Box* boxes, int boxCount, float mapLimit, fl
                      Vector3DotProduct(wish, flatForward) > 0.35f;
     float maxSpeed = ads ? PLAYER_ADS_SPEED
                          : (sprinting ? PLAYER_SPRINT_SPEED : PLAYER_WALK_SPEED);
+    float mul = (p->speedMul > 0.05f) ? p->speedMul : 1.0f;
+    maxSpeed *= mul;
 
     if (phys) {
         // MuJoCo owns movement and collision. The game may teleport the player

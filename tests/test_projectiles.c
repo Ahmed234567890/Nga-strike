@@ -139,6 +139,84 @@ static void TestLifeExpiry(void) {
     CHECK(g.decalCursor == 0, "miss did not leave a decal");
 }
 
+static void TestCheatState(void) {
+    Game g;
+    ResetGame(&g);
+
+    g.player.health = 3.0f;
+    for (int i = 0; i < WEAPON_COUNT; i++) {
+        g.weapons[i].ammoInMag = 0;
+        g.weapons[i].ammoReserve = 0;
+        g.weapons[i].magSize = 7 + i;
+        g.weapons[i].reserveMax = 35 + i;
+    }
+    Game_CheatHeal(&g);
+    CHECK(g.player.health == PLAYER_MAX_HEALTH, "heal restores health");
+    for (int i = 0; i < WEAPON_COUNT; i++)
+        CHECK(g.weapons[i].ammoInMag == g.weapons[i].magSize &&
+              g.weapons[i].ammoReserve == g.weapons[i].reserveMax,
+              "heal refills weapon %d", i);
+
+    g.player.velocity = (Vector3){ 1, 2, 3 };
+    Game_SetCheatFly(&g, true);
+    CHECK(g.cheatFly && !g.player.grounded, "fly enables and clears ground state");
+    CHECK(g.player.velocity.x == 0 && g.player.velocity.y == 0 &&
+          g.player.velocity.z == 0, "fly entry cancels momentum");
+    Game_SetCheatFly(&g, false);
+    CHECK(!g.cheatFly, "fly disables");
+
+    g.cheatOneHit = g.cheatGod = g.cheatInfAmmo = true;
+    g.cheatSuperSpeed = g.cheatNoRecoil = true;
+    g.player.speedMul = 1.85f;
+    Game_CheatReset(&g);
+    CHECK(!g.cheatFly && !g.cheatOneHit && !g.cheatGod && !g.cheatInfAmmo &&
+          !g.cheatSuperSpeed && !g.cheatNoRecoil, "reset clears every cheat");
+    CHECK(g.player.speedMul == 1.0f, "reset restores normal speed");
+
+    g.net.active = true;
+    Game_SetCheatFly(&g, true);
+    CHECK(!g.cheatFly, "fly refused in a net session");
+    g.net.active = false;
+}
+
+// Enemy hit resolution is shared by every weapon. One-hit kill must pop a
+// helmet and still resolve as a lethal headshot; without the cheat the same
+// helmet hit is absorbed.
+static void TestOneHitKill(void) {
+    Game g;
+    ResetGame(&g);
+    Enemy* e = &g.enemies[0];
+    e->alive = true;
+    e->health = 100.0f;
+    e->position = (Vector3){ 0.0f, 0.9f, 10.0f };
+    e->hasHelmet = true;
+
+    Projectile p = { 0 };
+    p.damage = 26.0f;
+    p.headDamage = 78.0f;
+    p.weapon = 1;
+    p.origin = (Vector3){ 0.0f, 1.62f, 5.0f };
+    Vector3 head = { 0.0f, 1.62f, 10.0f };
+    Ray ray = { .position = p.origin, .direction = { 0, 0, 1 } };
+
+    Game_ApplyBulletHit(&g, &p, BULLET_HIT_ENEMY, 0, true, head,
+                        (Vector3){ 0, 1, 0 }, 5.0f, ray);
+    CHECK(e->alive && fabsf(e->health - 100.0f) < 0.01f,
+          "helmet absorbs a normal headshot");
+    CHECK(!e->hasHelmet && g.helmetPops == 1, "helmet pops on a normal hit");
+
+    e->hasHelmet = true;
+    e->alive = true;
+    e->health = 100.0f;
+    g.cheatOneHit = true;
+    Game_ApplyBulletHit(&g, &p, BULLET_HIT_ENEMY, 0, true, head,
+                        (Vector3){ 0, 1, 0 }, 5.0f, ray);
+    CHECK(!e->alive && e->health <= 0.0f, "one-hit kill drops a helmeted enemy");
+    CHECK(!e->hasHelmet && g.helmetPops == 2, "one-hit kill pops the helmet too");
+    CHECK(g.kills == 1 && g.headshots == 1, "kill and headshot counted");
+    g.cheatOneHit = false;
+}
+
 #ifdef NGA_WITH_MUJOCO
 static void TestCorpseShot(void) {
     Game g;
@@ -257,6 +335,8 @@ int main(void) {
     TestGroundImpact();
     TestLifeExpiry();
     TestExplosionLifecycle();
+    TestCheatState();
+    TestOneHitKill();
 #ifdef NGA_WITH_MUJOCO
     TestCorpseShot();
 #else

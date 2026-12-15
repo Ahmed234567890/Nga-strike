@@ -4,6 +4,87 @@ Newest first. **Every meaningful change or event gets an entry here** — featur
 fixes, bugs found, tests, design decisions, regressions and process changes.
 Documentation rules live in [`AGENTS.md`](AGENTS.md).
 
+## 2026-12-15
+
+### Lighting/shadow engine rewrite (v4) and solo cheat menu
+
+- **Completely rewrote the lighting and shadow engine** (`shadows.h`/`shadows.c`,
+  integrated in `game.c`). The old 8-light shader, 2-dynamic-lamp limit and
+  10 m dynamic range were project constants, not a raylib limitation, so the
+  engine was replaced rather than tuned:
+  - A forward lit shader now supports **24 point lights** (`SHADOW_MAX_LIGHTS`)
+    with a stable slot layout: 6 barrel lamps, 4 street lamps and 2 accent
+    floods are always uploaded first, then transient muzzle/explosion/enemy
+    lights fill the remaining slots. Sparse random maps reserve dummy slots at
+    `y = -1000` so fixed positions never shift onto another lamp.
+  - The sun pass keeps a camera-following packed-depth PCF/PCSS volume and
+    adds GGX specular, hemisphere sky/ground ambient, a cheap contact-AO
+    term, height fog and filmic tone mapping. Key/fill were rebalanced after
+    live screenshots showed the ground clipping to white while shadowed
+    facades crushed to black (`sunCol` 1.16/1.03/0.84, `ambSky` 0.36/0.43/0.55).
+  - **Every one of the 12 map lights now casts cube shadows.** Barrel,
+    street and accent lights are baked once per map into a 768×6144 atlas
+    (3 columns × 24 rows of 256 px tiles, 6 faces per lamp). A second 768×3072
+    atlas (3 × 24 tiles at 128 px) is re-rendered every frame for actors:
+    local player torso/head boxes, living enemies, remote players and loose
+    barrels. Each lamp skips the barrel that owns it, so lamps never
+    self-shadow.
+  - Point cube depth stores **normalized radial distance** (`(d-near)/(far-near)`
+    packed in RGB) instead of clip depth, so all six faces share one
+    range/bias model. The light shader resolves the upper/lower/±X/±Z face,
+    samples four rotated taps per static/dynamic atlas and combines them with
+    `min()`.
+  - Atlas tiles are cleared once per pass, not per tile (`glClear` ignores
+    `glViewport`), and `rlDrawRenderBatchActive()` is called before every
+    face/light change and once after the last face while the FBO is bound.
+- **Critical bug found during verification:** rlgl batches vertices and applies
+  one modelview/projection per flush, and the cube depth fragment shader reads
+  `lightPos` at flush time. Updating `lightPos` for lamp N+1 before flushing
+  lamp N's last face baked that face with the next lamp's origin; combined with
+  the face batching it meant almost every tile in the atlas was wrong. Both
+  the static bake and dynamic actor pass now flush the previous lamp/face
+  **before** updating `lightPos`/matrices. Confirmed by dumping the atlas
+  (`NGA_DUMP_ATLAS`, debug-only, removed before commit): tiles changed from
+  repeated geometry to distinct per-face views, and night screenshots then
+  showed correct orange barrel pools with barrel/player shadows.
+- Added `GetArrayLoc()` to query array uniforms under both `"name"` and the
+  GLSL-guaranteed `"name[0]"` spelling, so a strict driver cannot leave every
+  light slot at location -1 and silently disable the lamps.
+- **New cheat menu** (`ui.c`, `game.c`, `game.h`, `common.h`, `player.c`):
+  `C` in the pause menu opens a two-column **CHEATS** page with Fly Mode,
+  One-Hit Kill, God Mode, Infinite Ammo, Super Speed and No Recoil toggles,
+  plus Heal + Refill, Kill All Enemies, Reset Cheats and Back.
+  - Fly is a collision-free 3D controller (`WASD` + mouse, `Space` up, `Ctrl`
+    down, `Shift` 2.4× boost, clamped to map bounds and `y <= 120`); entering
+    cancels momentum, leaving calls `Phys_TeleportPlayer` so the physics
+    capsule syncs to where you landed.
+  - One-hit kill forces the hit zone to `HIT_HEAD` and lethal damage; a
+    helmet still pops and counts toward `helmetPops`, then the enemy dies and
+    the hit counts as a headshot.
+  - God mode tops up `spawnProtect` each frame; infinite ammo skips magazine
+    decrement; no recoil skips pitch/yaw/recoil-back; super speed sets
+    `Player.speedMul` to 1.85 (new field applied in `Player_Update`).
+  - Cheats are **solo-only**: the page renders `MULTIPLAYER - LOCKED`, refuses
+    all changes, and `Game_Update` clears any active flags as soon as a net
+    session is live.
+- Fixed the pause-menu close log saying `single-player: world paused` when the
+  world resumed, and corrected the cheat page fly hint (W/S move, mouse looks).
+- Added `TestCheatState` (heal/reset/fly/net refusal) and `TestOneHitKill`
+  (normal helmet absorption vs one-hit helmet pop + kill) to
+  `tests/test_projectiles.c`.
+- Verified: `ninja`, `ninja nga_strike_mj`, `ninja nga_strike_debug`,
+  `ninja check`, `ninja check-mj` all build/pass without warnings. Live Xephyr
+  runs: sun shadows-off/on pixel diff showed the left sidewalk ~20 levels
+  darker with shadows on; night test at a barrel lamp showed the lit pool and
+  actor shadow with shadows enabled; single-player `Esc` froze the HUD timer at
+  00:02 across four seconds; the cheat page toggled all six modes ON (HUD
+  showed `SPAWN SHIELD` from god mode), Reset cleared them, fly climbed into
+  the air, and closing the menu logged `world resumes`; a host+client pair
+  (`--host 7788 --no-upnp` / `--join 127.0.0.1:7788`) connected, showed
+  `MULTIPLAYER - LOCKED`, kept the match timer/health advancing while the menu
+  was open, and logged no peer timeouts. Xephyr's software GL ran at 2–5 FPS,
+  so real-GPU frame rate is still unmeasured (noted in TODO).
+
 ## 2026-12-14
 
 ### GTA IV-style barrel explosions, flipbook fire and CC0 blasts

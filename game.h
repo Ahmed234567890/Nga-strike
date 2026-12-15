@@ -85,6 +85,14 @@ typedef struct {
     int lampCount;
     float boomTimer;
     Vector3 boomPos;
+    // Runtime cheats. Solo only: Game_Update clears them as soon as a net
+    // session is active. They are never written to nga.cfg.
+    bool cheatFly;
+    bool cheatOneHit;
+    bool cheatGod;
+    bool cheatInfAmmo;
+    bool cheatSuperSpeed;
+    bool cheatNoRecoil;
     // LAN multiplayer state (see net.h): NET_OFF keeps the whole game exactly
     // as single-player
     NetState net;
@@ -113,5 +121,13 @@ void Game_SetAIActive(Game* g, bool active);
 void Game_NewMap(Game* g, WorldMode mode, uint32_t seed);
 void Game_ApplyRemoteWorld(Game* g, int mode, uint32_t seed, uint32_t epoch,
                            uint64_t expectedHash);
+
+// ---- Cheats (single-player only) ------------------------------------------
+// The pause menu's cheat page calls these so toggling fly can sync the MuJoCo
+// body before/after the free-flight controller runs.
+void Game_SetCheatFly(Game* g, bool on);
+void Game_CheatReset(Game* g);
+void Game_CheatHeal(Game* g);
+void Game_CheatKillAll(Game* g);
 
 #endif

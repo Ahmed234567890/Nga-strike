@@ -187,8 +187,183 @@ void UI_DrawHUD(const Player* player, const Weapon* w, const Weapon* weapons,
              (Color){ 190, 195, 205, 120 });
 }
 
+// Cheat page of the pause menu. Returns true when the player asks to go back
+// to the settings page. Every toggle is solo-only: Game_Update clears the
+// flags as soon as a net session is live, and this page refuses changes while
+// multiplayer is running so the UI never lies about an active cheat.
+static bool UI_DrawCheatPage(Game* g) {
+    int sw = GetScreenWidth(), sh = GetScreenHeight();
+    bool solo = !g->net.active;
+    enum { CH_FLY, CH_ONEHIT, CH_GOD, CH_INF, CH_SPEED, CH_NORECOIL,
+           CH_HEAL, CH_KILLALL, CH_RESET, CH_BACK, CH_COUNT };
+    static int csel = 0;
+
+    float panelW = 780.0f, panelH = 424.0f;
+    if (panelW > sw - 48.0f) panelW = sw - 48.0f;
+    if (panelH > sh - 40.0f) panelH = sh - 40.0f;
+    Rectangle panel = { (sw - panelW) / 2.0f, (sh - panelH) / 2.0f, panelW, panelH };
+    const int rowH = 40;
+    float colW = (panelW - 56.0f - 24.0f) / 2.0f;
+    float leftX = panel.x + 28.0f;
+    float rightX = leftX + colW + 24.0f;
+    float rowsY = panel.y + 132.0f;
+    Color accent = (Color){ 255, 196, 92, 255 };
+
+    Rectangle rows[CH_COUNT];
+    for (int i = 0; i < CH_COUNT; i++) {
+        int col = i / 5, row = i % 5;
+        rows[i] = (Rectangle){
+            col ? rightX : leftX,
+            rowsY + (float)row * (float)rowH,
+            colW,
+            (float)rowH - 6.0f
+        };
+    }
+
+    Vector2 mouse = GetMousePosition();
+    int hoverRow = -1;
+    for (int i = 0; i < CH_COUNT; i++)
+        if (CheckCollisionPointRec(mouse, rows[i])) hoverRow = i;
+    bool clicked = IsMouseButtonPressed(MOUSE_BUTTON_LEFT);
+    bool activate = IsKeyPressed(KEY_ENTER);
+    int act = 0;
+    if (IsKeyPressed(KEY_UP) || IsKeyPressed(KEY_W)) csel = (csel + CH_COUNT - 1) % CH_COUNT;
+    if (IsKeyPressed(KEY_DOWN) || IsKeyPressed(KEY_S)) csel = (csel + 1) % CH_COUNT;
+    if (IsKeyPressed(KEY_LEFT) || IsKeyPressedRepeat(KEY_LEFT) || IsKeyPressed(KEY_A)) act = -1;
+    if (IsKeyPressed(KEY_RIGHT) || IsKeyPressedRepeat(KEY_RIGHT) || IsKeyPressed(KEY_D)) act = +1;
+    if (hoverRow >= 0 && clicked) {
+        csel = hoverRow;
+        if (hoverRow >= CH_HEAL) activate = true;
+        else act = +1;
+    }
+    if (activate && csel < CH_HEAL) act = +1; // ENTER cycles toggles
+    bool back = false;
+    if (solo) {
+        switch (csel) {
+        case CH_FLY:
+            if (act) Game_SetCheatFly(g, !g->cheatFly);
+            break;
+        case CH_ONEHIT:
+            if (act) g->cheatOneHit = !g->cheatOneHit;
+            break;
+        case CH_GOD:
+            if (act) g->cheatGod = !g->cheatGod;
+            break;
+        case CH_INF:
+            if (act) g->cheatInfAmmo = !g->cheatInfAmmo;
+            break;
+        case CH_SPEED:
+            if (act) g->cheatSuperSpeed = !g->cheatSuperSpeed;
+            break;
+        case CH_NORECOIL:
+            if (act) g->cheatNoRecoil = !g->cheatNoRecoil;
+            break;
+        default:
+            break;
+        }
+        if (activate && csel == CH_HEAL) Game_CheatHeal(g);
+        if (activate && csel == CH_KILLALL) Game_CheatKillAll(g);
+        if (activate && csel == CH_RESET) Game_CheatReset(g);
+    }
+    if ((activate && csel == CH_BACK) ||
+        (clicked && csel == CH_BACK))
+        back = true;
+
+    // ---- frame and header ----
+    DrawRectangleRounded(panel, 0.035f, 12, (Color){ 21, 24, 30, 250 });
+    DrawRectangleRoundedLinesEx(panel, 0.035f, 12, 2.0f, (Color){ 84, 90, 104, 255 });
+    DrawRectangle((int)panel.x + 28, (int)panel.y, (int)panelW - 56, 3, accent);
+
+    DrawText(g->net.active ? "NGA-STRIKE  //  SANDBOX  //  LIVE"
+                           : "NGA-STRIKE  //  SANDBOX",
+             (int)panel.x + 28, (int)panel.y + 20, 12,
+             (Color){ 158, 166, 180, 235 });
+    DrawText("CHEATS", (int)panel.x + 28, (int)panel.y + 34, 40, RAYWHITE);
+    const char* badge = solo ? "SOLO ONLY" : "MULTIPLAYER - LOCKED";
+    Color badgeCol = solo ? accent : (Color){ 190, 80, 70, 255 };
+    int bx = (int)panel.x + 28 + MeasureText("CHEATS", 40) + 16;
+    DrawRectangleRounded((Rectangle){ (float)bx, panel.y + 46,
+                                     (float)(MeasureText(badge, 12) + 18), 20 },
+                         0.3f, 8, badgeCol);
+    DrawText(badge, bx + 9, (int)panel.y + 50, 12, (Color){ 28, 24, 14, 255 });
+
+    DrawRectangle((int)panel.x + 28, (int)panel.y + 90, (int)panelW - 56, 1,
+                  (Color){ 68, 74, 86, 255 });
+    DrawRectangle((int)panel.x + 28, (int)panel.y + 90, 64, 2, accent);
+    DrawText("01  //  MOVEMENT", (int)leftX, (int)panel.y + 104, 13, accent);
+    DrawText("02  //  COMBAT + ACTIONS", (int)rightX, (int)panel.y + 104, 13, accent);
+
+    const char* labels[CH_COUNT] = {
+        "FLY MODE", "ONE-HIT KILL", "GOD MODE", "INFINITE AMMO", "SUPER SPEED",
+        "NO RECOIL", "HEAL + REFILL", "KILL ALL ENEMIES", "RESET CHEATS",
+        "BACK TO SETTINGS"
+    };
+    for (int i = 0; i < CH_COUNT; i++) {
+        Rectangle r = rows[i];
+        bool selRow = (i == csel);
+        bool hover = (i == hoverRow);
+        bool isButton = (i >= CH_HEAL);
+        bool enabled = solo || i == CH_BACK;
+        Color bg = hover ? (Color){ 38, 42, 52, 245 } : (Color){ 30, 33, 40, 238 };
+        if (selRow) bg = (Color){ 52, 58, 70, 255 };
+        if (isButton) {
+            if (i == CH_RESET)
+                bg = selRow ? (Color){ 120, 62, 42, 255 } : (Color){ 70, 38, 28, 255 };
+            else if (i == CH_BACK)
+                bg = selRow ? (Color){ 44, 76, 104, 255 } : (Color){ 32, 52, 70, 255 };
+            else
+                bg = selRow ? (Color){ 44, 92, 62, 255 } : (Color){ 32, 66, 46, 255 };
+        }
+        if (!enabled) bg = (Color){ 30, 32, 37, 220 };
+        DrawRectangleRounded(r, 0.22f, 8, bg);
+        DrawRectangleRoundedLinesEx(r, 0.22f, 8, selRow ? 1.8f : 1.2f,
+                                    selRow ? accent
+                                           : (hover ? (Color){ 104, 110, 124, 230 }
+                                                    : (Color){ 58, 63, 74, 220 }));
+        if (selRow)
+            DrawRectangle((int)r.x + 6, (int)r.y + 9, 3, (int)r.height - 18, accent);
+
+        Color fg = enabled ? (Color){ 215, 218, 226, 255 } : (Color){ 120, 124, 134, 220 };
+        DrawText(labels[i], (int)r.x + 16, (int)(r.y + (r.height - 18) / 2), 18, fg);
+        if (isButton) continue;
+
+        bool on = (i == CH_FLY) ? g->cheatFly
+                : (i == CH_ONEHIT) ? g->cheatOneHit
+                : (i == CH_GOD) ? g->cheatGod
+                : (i == CH_INF) ? g->cheatInfAmmo
+                : (i == CH_SPEED) ? g->cheatSuperSpeed
+                                  : g->cheatNoRecoil;
+        const char* val = !enabled ? "LOCKED" : on ? "ON" : "OFF";
+        Color vc = !enabled ? (Color){ 190, 120, 110, 235 }
+                 : on ? (Color){ 150, 235, 160, 255 }
+                      : (Color){ 170, 176, 188, 235 };
+        int vw = MeasureText(val, 18);
+        DrawText(val, (int)(r.x + r.width - 96) - vw,
+                 (int)(r.y + (r.height - 18) / 2), 18, vc);
+        Color arrow = selRow ? accent : (Color){ 125, 131, 145, 220 };
+        DrawText("<", (int)(r.x + r.width - 84), (int)(r.y + (r.height - 18) / 2), 18, arrow);
+        DrawText(">", (int)(r.x + r.width - 26), (int)(r.y + (r.height - 18) / 2), 18, arrow);
+    }
+
+    const char* note = solo
+        ? "Fly: WASD move, mouse look, SPACE up, CTRL down, SHIFT boost."
+        : "Cheats are disabled while a LAN session is active.";
+    DrawText(note, (int)panel.x + 28, (int)(panel.y + panelH - 58), 13,
+             solo ? (Color){ 168, 175, 188, 225 } : (Color){ 220, 150, 140, 235 });
+    DrawText("UP/DOWN SELECT   LEFT/RIGHT TOGGLE   ENTER ACTIVATE   C BACK   ESC RESUME",
+             (int)panel.x + 28, (int)(panel.y + panelH - 30), 13,
+             (Color){ 168, 175, 188, 225 });
+    return back;
+}
+
 void UI_DrawPauseMenu(bool* paused, bool* shouldQuit, Game* g) {
     int sw = GetScreenWidth(), sh = GetScreenHeight();
+    static int page = 0; // 0 = settings, 1 = cheats
+    if (IsKeyPressed(KEY_C)) page = page ? 0 : 1;
+    if (page == 1) {
+        if (UI_DrawCheatPage(g)) page = 0;
+        return;
+    }
     // clients cannot change AI authority: the host owns enemy spawning and
     // simulation, including the optional bots-fight-each-other mode
     bool hostOnly = g->net.active && g->net.mode == NET_CLIENT;
@@ -227,10 +402,14 @@ void UI_DrawPauseMenu(bool* paused, bool* shouldQuit, Game* g) {
 
     // ---- input ----
     Vector2 mouse = GetMousePosition();
+    Rectangle cheatsTab = { panel.x + panelW - 28.0f - 128.0f,
+                            panel.y + 62.0f, 128.0f, 22.0f };
+    bool cheatsHover = CheckCollisionPointRec(mouse, cheatsTab);
     int hoverRow = -1;
     for (int i = 0; i < MR_COUNT; i++)
         if (CheckCollisionPointRec(mouse, rowRects[i])) hoverRow = i;
     bool clicked = IsMouseButtonPressed(MOUSE_BUTTON_LEFT);
+    if (clicked && cheatsHover) page = 1;
     bool activate = IsKeyPressed(KEY_ENTER);
     int act = 0; // -1 / +1 adjustment for the selected value row
     if (IsKeyPressed(KEY_UP) || IsKeyPressed(KEY_W)) msel = (msel + MR_COUNT - 1) % MR_COUNT;
@@ -387,6 +566,18 @@ void UI_DrawPauseMenu(bool* paused, bool* shouldQuit, Game* g) {
     DrawText(mapLine, (int)(panel.x + panelW - 28 - MeasureText(mapLine, 12)),
              (int)panel.y + 44, 12, (Color){ 160, 170, 186, 210 });
 
+    // Compact page tab: "C  CHEATS >" opens the solo sandbox page. Kept in
+    // the header rather than as a 17th settings row so the two 8-row columns
+    // stay balanced and mouse users can still reach it.
+    DrawRectangleRounded(cheatsTab, 0.35f, 8,
+                         cheatsHover ? (Color){ 74, 64, 38, 255 }
+                                     : (Color){ 40, 38, 33, 255 });
+    DrawRectangleRoundedLinesEx(cheatsTab, 0.35f, 8, 1.2f,
+                                cheatsHover ? accent : (Color){ 94, 88, 72, 230 });
+    DrawText("C  CHEATS >", (int)cheatsTab.x + 12, (int)cheatsTab.y + 4, 13,
+             cheatsHover ? (Color){ 255, 222, 156, 255 }
+                         : (Color){ 216, 200, 164, 235 });
+
     DrawRectangle((int)panel.x + 28, (int)panel.y + 90, (int)panelW - 56, 1,
                   (Color){ 68, 74, 86, 255 });
     DrawRectangle((int)panel.x + 28, (int)panel.y + 90, 64, 2, accent);
@@ -492,7 +683,7 @@ void UI_DrawPauseMenu(bool* paused, bool* shouldQuit, Game* g) {
     }
 
     // ---- footer ----
-    DrawText("UP/DOWN SELECT   LEFT/RIGHT CHANGE   ENTER ACTIVATE   ESC RESUME",
+    DrawText("UP/DOWN SELECT   LEFT/RIGHT CHANGE   ENTER ACTIVATE   C CHEATS   ESC RESUME",
              (int)panel.x + 28, (int)(panel.y + panelH - 27), 13,
              (Color){ 168, 175, 188, 225 });
     const char* state = g->net.active ? "WORLD LIVE" : "PAUSED";

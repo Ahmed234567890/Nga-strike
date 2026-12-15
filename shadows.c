@@ -4,18 +4,44 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-// Depth vertex: default MVP is auto-uploaded by rlgl at flush time.
-static const char* kDepthVS =
+// The lighting engine is deliberately self contained: three small GLSL
+// programs (sun depth, radial point-light depth, forward lit) and a handful of
+// render targets. Everything the game needs is uploaded once per frame through
+// Shadow_ApplyLit, so gameplay code never has to know what a shadow map is.
+//
+// Coordinate conventions
+// ----------------------
+//   raylib/rlgl uploads vertex positions already transformed to world space
+//   (the CPU batch applies the modelview), so both depth programs and the lit
+//   shader can use `vertexPosition` directly as a world position.
+//
+//   Sun depth is stored as 1 - z_ndc packed into RGB. Larger = closer to the
+//   sun. The lit shader reconstructs the same value and compares against it.
+//
+//   Point depth is stored as radial distance / lampFar packed into RGB. That
+//   makes all six cube faces comparable without any face-axis reconstruction,
+//   keeps bias in metres, and lets the static and dynamic atlases share one
+//   sampler. Black (0.0) means "nothing here" and is treated as fully lit.
+
+#if SHADOW_MAX_LIGHTS != 24
+#error "kLitFS hard-codes SL_MAX_LIGHTS 24; keep SHADOW_MAX_LIGHTS in sync"
+#endif
+
+// ---------------------------------------------------------------------------
+// Shaders
+// ---------------------------------------------------------------------------
+
+static const char* kSunVS =
 "#version 330\n"
 "layout(location = 0) in vec3 vertexPosition;\n"
 "uniform mat4 mvp;\n"
 "void main() { gl_Position = mvp*vec4(vertexPosition, 1.0); }\n";
 
-// Store S = 1 - z01 packed across RGB with ALPHA = 1.0. The alpha MUST be
-// 1.0: rlgl enables GL_BLEND globally, and packFloat's low-byte alpha would
-// otherwise make every depth write alpha-blend with the background, silently
-// destroying the packed value (map reads garbage -> everything "lit").
-static const char* kDepthFS =
+// S = 1 - z01 packed across RGB with ALPHA = 1.0. The alpha MUST be 1.0: rlgl
+// enables GL_BLEND globally, and packFloat's low-byte alpha would otherwise
+// make every depth write alpha-blend with the background, silently destroying
+// the packed value (map reads garbage -> everything "lit").
+static const char* kSunFS =
 "#version 330\n"
 "vec4 packFloat(float v) {\n"
 "  vec4 enc = vec4(1.0, 255.0, 65025.0, 16581375.0)*v;\n"
@@ -25,6 +51,37 @@ static const char* kDepthFS =
 "}\n"
 "void main() { gl_FragColor = vec4(packFloat(1.0 - gl_FragCoord.z).rgb, 1.0); }\n";
 
+static const char* kCubeVS =
+"#version 330\n"
+"layout(location = 0) in vec3 vertexPosition;\n"
+"uniform mat4 mvp;\n"
+"uniform vec3 lightPos;\n"
+"out vec3 vWorld;\n"
+"void main() {\n"
+"  vWorld = vertexPosition;\n"
+"  gl_Position = mvp*vec4(vertexPosition, 1.0);\n"
+"}\n";
+
+// Radial distance, not clip depth. Every face of every lamp uses the same
+// [0, far] range, so the lit shader can compare dist/lampFar directly.
+static const char* kCubeFS =
+"#version 330\n"
+"in vec3 vWorld;\n"
+"uniform vec3 lightPos;\n"
+"uniform float nearP;\n"
+"uniform float farP;\n"
+"vec4 packFloat(float v) {\n"
+"  vec4 enc = vec4(1.0, 255.0, 65025.0, 16581375.0)*v;\n"
+"  enc = fract(enc);\n"
+"  enc -= enc.yzww*vec4(1.0/255.0, 1.0/255.0, 1.0/255.0, 0.0);\n"
+"  return enc;\n"
+"}\n"
+"void main() {\n"
+"  float d = length(vWorld - lightPos);\n"
+"  float n = clamp((d - nearP)/max(farP - nearP, 0.001), 0.0015, 1.0);\n"
+"  gl_FragColor = vec4(packFloat(n).rgb, 1.0);\n"
+"}\n";
+
 static const char* kLitVS =
 "#version 330\n"
 "layout(location = 0) in vec3 vertexPosition;\n"
@@ -33,7 +90,7 @@ static const char* kLitVS =
 "layout(location = 3) in vec4 vertexColor;\n"
 "uniform mat4 mvp;\n"
 "uniform mat4 lightVP;\n"
-"uniform float normOffset;\n"   // world-space push along normal (anti-acne)
+"uniform float normOffset;\n"
 "out vec3 vNormal;\n"
 "out vec4 vColor;\n"
 "out vec4 vLightClip;\n"
@@ -42,55 +99,61 @@ static const char* kLitVS =
 "  vec3 N = normalize(vertexNormal);\n"
 "  vNormal = N;\n"
 "  vColor = vertexColor;\n"
-"  vWorldPos = vertexPosition;\n"       // rlgl CPU-applies model transforms
+"  vWorldPos = vertexPosition;\n"
 "  vLightClip = lightVP*vec4(vertexPosition + N*normOffset, 1.0);\n"
 "  gl_Position = mvp*vec4(vertexPosition, 1.0);\n"
 "}\n";
 
 static const char* kLitFS =
 "#version 330\n"
+"#define SL_MAX_LIGHTS 24\n"
 "in vec3 vNormal;\n"
 "in vec4 vColor;\n"
 "in vec4 vLightClip;\n"
 "in vec3 vWorldPos;\n"
-"uniform vec3 sunDir;\n"        // world-space direction TO the sun
+"uniform vec3 sunDir;\n"
 "uniform vec3 sunColor;\n"
 "uniform vec3 ambientSky;\n"
 "uniform vec3 ambientGround;\n"
 "uniform vec3 camPos;\n"
 "uniform sampler2D shadowMap;\n"
-"uniform float shadowOn;\n"    // 0 = keep sun/ambient lighting, skip shadow taps
+"uniform float shadowOn;\n"
 "uniform vec2 texelSize;\n"
-"uniform float bias;\n"         // constant depth bias in packed-depth units
-"uniform int softShadows;\n"    // 0 = 9-tap PCF, 1 = PCSS
-"uniform float penK;\n"         // blocker-depth -> penumbra scale
-"uniform float penMax;\n"       // max penumbra (texels)
-"uniform float blkStride;\n"    // blocker search stride (texels)
+"uniform float bias;\n"
+"uniform int softShadows;\n"
+"uniform float penK;\n"
+"uniform float penMax;\n"
+"uniform float blkStride;\n"
 "uniform float fogOn;\n"
 "uniform vec3 fogColor;\n"
 "uniform float fogStart;\n"
 "uniform float fogRange;\n"
 "uniform float fogMax;\n"
 "uniform int lightCount;\n"
-"uniform vec3 lightPos[8];\n"
-"uniform vec3 lightColor[8];\n"
-"uniform float lightRadius[8];\n"
+"uniform vec3 lightPos[SL_MAX_LIGHTS];\n"
+"uniform vec3 lightColor[SL_MAX_LIGHTS];\n"
+"uniform float lightRadius[SL_MAX_LIGHTS];\n"
 "uniform sampler2D lampAtlas;\n"
-"uniform int lampMap[8];\n"     // light idx -> baked lamp idx (-1 = none)
-"uniform vec2 lampTiles;\n"     // atlas grid (cols, rows)
+"uniform int lampMap[SL_MAX_LIGHTS];\n"
+"uniform vec2 lampTiles;\n"
 "uniform float lampNear;\n"
 "uniform float lampFar;\n"
-"uniform sampler2D lampDyn;\n"     // per-frame actor atlas (nearest 2 lamps)
-"uniform int lampDynSlot[8];\n"   // light idx -> dynamic slot (0/1, -1 = none)
+"uniform sampler2D lampDyn;\n"
+"uniform int lampDynSlot[SL_MAX_LIGHTS];\n"
 "uniform vec2 lampDynTiles;\n"
 "uniform float specK;\n"
+"uniform float roughness;\n"
 "uniform float sat;\n"
 "uniform float contrast;\n"
+"uniform float exposure;\n"
 "out vec4 fragColor;\n"
+"float saturate(float x) { return clamp(x, 0.0, 1.0); }\n"
+"float hash21(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233)))*43758.5453); }\n"
 "float unpackFloat(vec4 c) {\n"
 "  return dot(c, vec4(1.0, 1.0/255.0, 1.0/65025.0, 1.0/16581375.0));\n"
 "}\n"
 "float shadowTap(vec2 uv, float sCur, float b) {\n"
+"  if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) return 1.0;\n"
 "  float sMap = unpackFloat(texture(shadowMap, uv));\n"
 "  return step(sMap - b, sCur);\n"
 "}\n"
@@ -102,8 +165,7 @@ static const char* kLitFS =
 "  return sum/9.0;\n"
 "}\n"
 "float pcf25(vec2 uv, float sCur, float pen, float b) {\n"
-"  // per-pixel rotated 5x5 lattice: breaks banding, smooth penumbra\n"
-"  float ang = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233)))*43758.5453)*6.2831853;\n"
+"  float ang = hash21(gl_FragCoord.xy)*6.2831853;\n"
 "  vec2 cr = vec2(cos(ang), sin(ang));\n"
 "  mat2 rot = mat2(cr.x, cr.y, -cr.y, cr.x);\n"
 "  float sum = 0.0;\n"
@@ -114,35 +176,49 @@ static const char* kLitFS =
 "    }\n"
 "  return sum*0.04;\n"
 "}\n"
-"float pcss(vec2 uv, float sCur, float b) {\n"
-"  // cheap accept: if center + 4 cross taps are all lit, skip the search\n"
+"float sunPCSS(vec2 uv, float sCur, float b) {\n"
 "  float c = shadowTap(uv, sCur, b);\n"
 "  float q = shadowTap(uv + vec2(2.5, 0.0)*texelSize, sCur, b)\n"
 "          + shadowTap(uv - vec2(2.5, 0.0)*texelSize, sCur, b)\n"
 "          + shadowTap(uv + vec2(0.0, 2.5)*texelSize, sCur, b)\n"
 "          + shadowTap(uv - vec2(0.0, 2.5)*texelSize, sCur, b);\n"
 "  if (c + q >= 4.999) return 1.0;\n"
-"  // blocker search: blockers sit closer to the light, which under our\n"
-"  // packing means a LARGER stored s.\n"
 "  float blk = 0.0, cnt = 0.0;\n"
-"  for (int y = -1; y <= 1; y++)\n"
-"    for (int x = -1; x <= 1; x++) {\n"
-"      float sMap = unpackFloat(texture(shadowMap, uv + vec2(float(x), float(y))*texelSize*blkStride));\n"
+"  float ang = hash21(gl_FragCoord.xy + 17.0)*6.2831853;\n"
+"  vec2 cr = vec2(cos(ang), sin(ang));\n"
+"  mat2 rot = mat2(cr.x, cr.y, -cr.y, cr.x);\n"
+"  for (int y = -2; y <= 2; y++)\n"
+"    for (int x = -2; x <= 2; x++) {\n"
+"      vec2 o = rot*vec2(float(x), float(y))*texelSize*blkStride;\n"
+"      float sMap = unpackFloat(texture(shadowMap, uv + o));\n"
 "      if (sMap > sCur + b) { blk += sMap - sCur; cnt += 1.0; }\n"
 "    }\n"
 "  if (cnt < 0.5) return 1.0;\n"
-"  float pen = clamp((blk/cnt)*penK, 1.0, penMax);\n"   // contact-hardening
+"  float pen = clamp((blk/cnt)*penK, 1.0, penMax);\n"
 "  return pcf25(uv, sCur, pen, b);\n"
 "}\n"
-"float lampTapAt(sampler2D atlas, vec2 auv, float sCur, float b) {\n"
-"  float sMap = unpackFloat(texture(atlas, auv));\n"
-"  return step(sMap - b, sCur);\n"
+"float ggxD(float NoH, float a2) {\n"
+"  float d = NoH*NoH*(a2 - 1.0) + 1.0;\n"
+"  return a2/(3.14159265*d*d + 0.00001);\n"
 "}\n"
-"// Shared cube-face sampler: the baked static atlas and the per-frame actor\n"
-"// atlas use identical projections, so one core serves both. tapOf is one\n"
-"// texel step in tile-UV units (1.5/tileResolution).\n"
-"float pointShadowCore(sampler2D atlas, vec2 tiles, float tileIndex, vec3 dir, float dist, float tapOf) {\n"
-"  if (dist > lampFar - 0.4) return 1.0;\n"
+"float smithG(float NoV, float NoL, float k) {\n"
+"  float gv = NoV/(NoV*(1.0 - k) + k);\n"
+"  float gl = NoL/(NoL*(1.0 - k) + k);\n"
+"  return gv*gl;\n"
+"}\n"
+"vec3 fresnel(float u) {\n"
+"  return vec3(0.04) + vec3(0.96)*pow(1.0 - u, 5.0);\n"
+"}\n"
+"// One six-face atlas lookup. tileBase is lamp*6; tileRes is the per-face\n"
+"// resolution (256 static, 128 dynamic). Four rotated taps give a soft edge\n"
+"// without the cost of a full 5x5 kernel; the static and dynamic results are\n"
+"// combined with min() by the caller.\n"
+"float pointShadow(sampler2D atlas, vec2 tiles, float tileBase, float tileRes,\n"
+"                  vec3 worldPos, vec3 lpos, vec3 N) {\n"
+"  vec3 dv = worldPos - lpos;\n"
+"  float dist = length(dv);\n"
+"  if (dist >= lampFar - 0.05) return 1.0;\n"
+"  vec3 dir = dv/max(dist, 1e-4);\n"
 "  float ax = abs(dir.x), ay = abs(dir.y), az = abs(dir.z);\n"
 "  vec2 cuv; float face;\n"
 "  if (ax >= ay && ax >= az) {\n"
@@ -155,114 +231,121 @@ static const char* kLitFS =
 "    face = dir.z > 0.0 ? 4.0 : 5.0;\n"
 "    cuv = dir.z > 0.0 ? vec2(dir.x, -dir.y)/az : vec2(-dir.x, -dir.y)/az;\n"
 "  }\n"
-"  cuv = clamp(cuv*0.5 + 0.5, vec2(0.013), vec2(0.987));\n"
-"  float tidx = tileIndex + face;\n"
-"  vec2 tile = vec2(mod(tidx, tiles.x), floor(tidx/tiles.x));\n"
-"  // The bake uses a 90-degree PERSPECTIVE per face, so the stored depth is\n"
-"  // the distance along the face AXIS (major component), not the euclidean\n"
-"  // distance. Using dist here would mark everything off-axis as occluded.\n"
-"  float dmaj = max(ax, max(ay, az));\n"
-"  float dn = max(dmaj, 0.2);\n"
-"  float z01 = 0.5 + (lampFar + lampNear)/(2.0*(lampFar - lampNear))\n"
-"            - (lampNear*lampFar)/((lampFar - lampNear)*dn);\n"
-"  float sCur = 1.0 - z01;\n"
-"  float b = 0.006/max(dist*dist, 0.30);\n"
-"  vec2 o = vec2(tapOf, 0.0);\n"
-"  float sum = lampTapAt(atlas, (tile + cuv + o)/tiles, sCur, b)\n"
-"            + lampTapAt(atlas, (tile + cuv - o)/tiles, sCur, b)\n"
-"            + lampTapAt(atlas, (tile + cuv + vec2(0.0, tapOf))/tiles, sCur, b)\n"
-"            + lampTapAt(atlas, (tile + cuv - vec2(0.0, tapOf))/tiles, sCur, b);\n"
+"  float ti = tileBase + face;\n"
+"  vec2 tile = vec2(mod(ti, tiles.x), floor(ti/tiles.x));\n"
+"  float edge = 1.5/tileRes;\n"
+"  vec2 uv0 = clamp(cuv*0.5 + 0.5, vec2(edge), vec2(1.0 - edge));\n"
+"  float sCur = clamp(dist/lampFar, 0.0, 1.0);\n"
+"  float ndl = max(dot(N, -dir), 0.0);\n"
+"  float b = 0.0032 + 0.0090*(1.0 - ndl);\n"
+"  float ang = hash21(gl_FragCoord.xy + tileBase*3.7)*6.2831853;\n"
+"  vec2 rr = vec2(cos(ang), sin(ang))*(1.15/tileRes);\n"
+"  vec2 o1 = rr;\n"
+"  vec2 o2 = vec2(-rr.y, rr.x);\n"
+"  vec2 a = clamp(uv0 + o1, vec2(edge), vec2(1.0 - edge));\n"
+"  vec2 b2 = clamp(uv0 - o1, vec2(edge), vec2(1.0 - edge));\n"
+"  vec2 c = clamp(uv0 + o2, vec2(edge), vec2(1.0 - edge));\n"
+"  vec2 d = clamp(uv0 - o2, vec2(edge), vec2(1.0 - edge));\n"
+"  float sum = 0.0;\n"
+"  sum += step(unpackFloat(texture(atlas, (tile + a)/tiles)) - b, sCur);\n"
+"  sum += step(unpackFloat(texture(atlas, (tile + b2)/tiles)) - b, sCur);\n"
+"  sum += step(unpackFloat(texture(atlas, (tile + c)/tiles)) - b, sCur);\n"
+"  sum += step(unpackFloat(texture(atlas, (tile + d)/tiles)) - b, sCur);\n"
 "  return sum*0.25;\n"
-"}\n"
-"float lampShadow(vec3 dir, float dist, int li) {\n"
-"  return pointShadowCore(lampAtlas, lampTiles, float(li)*6.0, dir, dist, 1.5/256.0);\n"
-"}\n"
-"float dynShadow(vec3 dir, float dist, int ds) {\n"
-"  return pointShadowCore(lampDyn, lampDynTiles, float(ds)*6.0, dir, dist, 1.5/128.0);\n"
 "}\n"
 "void main() {\n"
 "  vec3 N = normalize(vNormal);\n"
-"  vec3 ndc = vLightClip.xyz/max(vLightClip.w, 1e-5);\n"
-"  vec2 uv = ndc.xy*0.5 + 0.5;\n"
-"  float sCur = 1.0 - (ndc.z*0.5 + 0.5);\n"
+"  vec3 albedo = vColor.rgb;\n"
+"  float ndlSun = max(dot(N, sunDir), 0.0);\n"
 "  float sh = 1.0;\n"
-"  if (shadowOn > 0.5 && vLightClip.w > 0.0 && ndc.z <= 1.0 &&\n"
-"      uv.x >= 0.0 && uv.x <= 1.0 && uv.y >= 0.0 && uv.y <= 1.0) {\n"
-"    // Slope-scaled bias: sun-facing surfaces keep crisp contact shadows;\n"
-"    // grazing surfaces get more bias so they do not self-shadow.\n"
-"    float ndlSun = max(dot(N, sunDir), 0.0);\n"
-"    float b = bias*(1.0 + 3.0*(1.0 - ndlSun));\n"
-"    sh = (softShadows == 1) ? pcss(uv, sCur, b) : pcf9(uv, sCur, b);\n"
-"    // Fade the last few percent of the map so the shadow volume does not\n"
-"    // end on a hard line in the distance.\n"
-"    float fade = smoothstep(0.0, 0.06, uv.x)*(1.0 - smoothstep(0.94, 1.0, uv.x))\n"
-"               * smoothstep(0.0, 0.06, uv.y)*(1.0 - smoothstep(0.94, 1.0, uv.y));\n"
-"    sh = mix(1.0, sh, fade);\n"
+"  if (shadowOn > 0.5 && vLightClip.w > 0.0) {\n"
+"    vec3 ndc = vLightClip.xyz/max(vLightClip.w, 1e-5);\n"
+"    vec2 uv = ndc.xy*0.5 + 0.5;\n"
+"    float sCur = 1.0 - (ndc.z*0.5 + 0.5);\n"
+"    if (ndc.z <= 1.0 && uv.x >= 0.0 && uv.x <= 1.0 && uv.y >= 0.0 && uv.y <= 1.0) {\n"
+"      float b = bias*(1.0 + 3.0*(1.0 - ndlSun));\n"
+"      sh = (softShadows == 1) ? sunPCSS(uv, sCur, b) : pcf9(uv, sCur, b);\n"
+"      float fade = smoothstep(0.0, 0.065, uv.x)*(1.0 - smoothstep(0.935, 1.0, uv.x))\n"
+"                 * smoothstep(0.0, 0.065, uv.y)*(1.0 - smoothstep(0.935, 1.0, uv.y));\n"
+"      sh = mix(1.0, sh, fade);\n"
+"    }\n"
 "  }\n"
-"  vec3 amb = mix(ambientGround, ambientSky, N.y*0.5 + 0.5);\n"
-"  // Cheap contact AO: vertical surfaces darken near the ground, which\n"
-"  // anchors walls, crates and bodies without an SSAO pass.\n"
+"  vec3 amb = mix(ambientGround, ambientSky, saturate(N.y*0.5 + 0.5));\n"
 "  float wallness = 1.0 - abs(N.y);\n"
-"  float baseAO = 1.0 - smoothstep(0.0, 1.6, vWorldPos.y);\n"
-"  amb *= 1.0 - 0.16*wallness*baseAO;\n"
-"  float ndl = max(dot(N, sunDir), 0.0);\n"
-"  vec3 col = vColor.rgb*(amb + sunColor*ndl*sh);\n"
+"  float baseAO = 1.0 - smoothstep(0.0, 1.9, vWorldPos.y);\n"
+"  amb *= 1.0 - 0.22*wallness*baseAO;\n"
+"  amb *= mix(0.70, 1.0, saturate(N.y*1.3 + 0.55));\n"
+"  vec3 col = albedo*(amb + sunColor*ndlSun*sh);\n"
 "  vec3 V = normalize(camPos - vWorldPos);\n"
-"  for (int i = 0; i < 8; i++) {\n"
+"  float NoV = max(dot(N, V), 0.001);\n"
+"  float a = max(roughness*roughness, 0.015);\n"
+"  float a2 = a*a;\n"
+"  float ks = a*0.5;\n"
+"  if (ndlSun > 0.001 && sh > 0.001) {\n"
+"    vec3 H = normalize(V + sunDir);\n"
+"    float NoH = max(dot(N, H), 0.0);\n"
+"    float VoH = max(dot(V, H), 0.0);\n"
+"    float G = smithG(NoV, ndlSun, ks);\n"
+"    float sp = ggxD(NoH, a2)*G/(4.0*NoV + 0.0001);\n"
+"    col += sunColor*specK*sp*fresnel(VoH)*sh;\n"
+"  }\n"
+"  for (int i = 0; i < SL_MAX_LIGHTS; i++) {\n"
 "    if (i >= lightCount) break;\n"
 "    vec3 dv = lightPos[i] - vWorldPos;\n"
 "    float d2 = dot(dv, dv);\n"
 "    float r = lightRadius[i];\n"
-"    float att = clamp(1.0 - d2/(r*r), 0.0, 1.0);\n"
-"    att *= att;\n"
-"    if (att > 0.0025) {\n"
-"      vec3 L = dv*inversesqrt(max(d2, 1e-4));\n"
-"      float lsh = 1.0;\n"
-"      int li = lampMap[i];\n"
-"      if (li >= 0) lsh = lampShadow(-dv, sqrt(d2), li);\n"
-"      int ds = lampDynSlot[i];\n"
-"      if (ds >= 0) lsh = min(lsh, dynShadow(-dv, sqrt(d2), ds));\n"
-"      float ndlL = max(dot(N, L), 0.0);\n"
-"      col += vColor.rgb*lightColor[i]*att*(0.24 + 0.76*ndlL)*lsh;\n"
-"      // Gentle Blinn specular: lamp pools glint on metal and asphalt.\n"
-"      vec3 H = normalize(V + L);\n"
-"      float sp = pow(max(dot(N, H), 0.0), 32.0)*0.085*att*lsh;\n"
-"      col += lightColor[i]*sp;\n"
-"    }\n"
-"  }\n"
-"  {\n"
-"    vec3 H = normalize(V + sunDir);\n"
-"    float sp = pow(max(dot(N, H), 0.0), 40.0)*specK*sh*step(0.001, ndl);\n"
-"    col += sunColor*sp;\n"
+"    if (d2 >= r*r) continue;\n"
+"    float d = sqrt(d2);\n"
+"    vec3 L = dv/max(d, 1e-4);\n"
+"    float window = 1.0 - d2/(r*r);\n"
+"    window *= window;\n"
+"    float att = window/(1.0 + 0.45*d2);\n"
+"    float ndl = max(dot(N, L), 0.0);\n"
+"    float lsh = 1.0;\n"
+"    int li = lampMap[i];\n"
+"    int ds = lampDynSlot[i];\n"
+"    if (li >= 0) lsh = pointShadow(lampAtlas, lampTiles, float(li)*6.0, 256.0,\n"
+"                                   vWorldPos, lightPos[i], N);\n"
+"    if (ds >= 0) lsh = min(lsh, pointShadow(lampDyn, lampDynTiles, float(ds)*6.0, 128.0,\n"
+"                                            vWorldPos, lightPos[i], N));\n"
+"    vec3 radiance = lightColor[i]*att*lsh;\n"
+"    col += albedo*radiance*(0.14 + 0.86*ndl);\n"
+"    vec3 H = normalize(V + L);\n"
+"    float NoH = max(dot(N, H), 0.0);\n"
+"    float VoH = max(dot(V, H), 0.0);\n"
+"    float G = smithG(NoV, max(ndl, 0.02), ks);\n"
+"    float sp = ggxD(NoH, a2)*G/(4.0*NoV + 0.0001);\n"
+"    col += radiance*sp*fresnel(VoH)*0.60;\n"
 "  }\n"
 "  vec3 vd = vWorldPos - camPos;\n"
-"  float dist = length(vd);\n"
-"  vec3 vdir = vd/max(dist, 1e-4);\n"
-"  float ff = clamp((dist - fogStart)/fogRange, 0.0, 1.0)*fogMax*fogOn;\n"
-"  // Ground-hugging haze, strongest in the distance and near y=0.\n"
-"  float hf = exp(-max(vWorldPos.y, 0.0)*0.16)*(1.0 - exp(-dist*0.030))*0.11*fogOn;\n"
-"  ff = clamp(ff + hf, 0.0, 1.0);\n"
-"  // Warm forward scattering when looking toward the sun; the rest of the\n"
-"  // haze stays the cool horizon color so distant cover still reads.\n"
-"  float sunAmt = pow(max(dot(vdir, sunDir), 0.0), 7.0);\n"
-"  vec3 fogCol = mix(fogColor, vec3(1.0, 0.84, 0.64), sunAmt*0.50);\n"
+"  float camDist = length(vd);\n"
+"  vec3 vdir = vd/max(camDist, 1e-4);\n"
+"  float ff = clamp((camDist - fogStart)/max(fogRange, 0.001), 0.0, 1.0)*fogMax;\n"
+"  float hf = exp(-max(vWorldPos.y, 0.0)*0.13)*(1.0 - exp(-camDist*0.025))*0.10;\n"
+"  ff = clamp(ff + hf, 0.0, 1.0)*fogOn;\n"
+"  float sunAmt = pow(max(dot(vdir, sunDir), 0.0), 6.0);\n"
+"  vec3 fogCol = mix(fogColor, vec3(1.0, 0.82, 0.62), sunAmt*0.45);\n"
 "  col = mix(col, fogCol, ff);\n"
-"  {\n"
-"    float l = dot(col, vec3(0.299, 0.587, 0.114));\n"
-"    col = mix(vec3(l), col, sat);\n"
-"    col = (col - 0.5)*contrast + 0.5;\n"
-"    // 8-bit dither breaks banding in the long fog and sky gradients.\n"
-"    float dith = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233)))*43758.5453) - 0.5;\n"
-"    col += dith*(1.0/255.0);\n"
-"    col = clamp(col, 0.0, 1.0);\n"
-"  }\n"
-"  fragColor = vec4(col, vColor.a);\n"
+"  col = max(col, vec3(0.0))*exposure;\n"
+"  col = (col*(2.51*col + 0.03))/(col*(2.43*col + 0.59) + 0.14);\n"
+"  col = clamp(col, 0.0, 1.0);\n"
+"  float lum = dot(col, vec3(0.299, 0.587, 0.114));\n"
+"  col = mix(vec3(lum), col, sat);\n"
+"  col = (col - 0.5)*contrast + 0.5;\n"
+"  col = pow(max(col, vec3(0.0)), vec3(0.94));\n"
+"  float dith = hash21(gl_FragCoord.xy) - 0.5;\n"
+"  col += dith*(1.0/255.0);\n"
+"  fragColor = vec4(clamp(col, 0.0, 1.0), vColor.a);\n"
 "}\n";
 
+// ---------------------------------------------------------------------------
+// Program helpers
+// ---------------------------------------------------------------------------
+
 static void FillLocs(int* dst, unsigned int prog,
-                      const char* mvpName, const char* viewName,
-                      const char* projName, const char* modelName,
-                      const char* normalName) {
+                     const char* mvpName, const char* viewName,
+                     const char* projName, const char* modelName,
+                     const char* normalName) {
     // CRITICAL: start with everything -1 (glUniform* on location -1 is a
     // guaranteed silent no-op). DO NOT copy the default program's locations
     // here: rlDrawRenderBatch force-uploads glUniform4f(COLOR_DIFFUSE) and
@@ -326,7 +409,7 @@ static void SetQualityUniforms(ShadowMap* s) {
     float texel[2] = { 1.0f/(float)s->mapSize, 1.0f/(float)s->mapSize };
     int soft = (s->quality >= SHADOW_QUAL_HIGH) ? 1 : 0;
     float penK = 260.0f, penMax = 6.0f, blkStride = 2.0f;
-    if (s->quality == SHADOW_QUAL_ULTRA) { penK = 480.0f; penMax = 9.0f; blkStride = 3.0f; }
+    if (s->quality == SHADOW_QUAL_ULTRA) { penK = 520.0f; penMax = 10.0f; blkStride = 3.0f; }
     if (s->locTexel >= 0) rlSetUniform(s->locTexel, texel, RL_SHADER_UNIFORM_VEC2, 1);
     if (s->locSoft >= 0) rlSetUniform(s->locSoft, &soft, RL_SHADER_UNIFORM_INT, 1);
     if (s->locPenK >= 0) rlSetUniform(s->locPenK, &penK, RL_SHADER_UNIFORM_FLOAT, 1);
@@ -335,6 +418,30 @@ static void SetQualityUniforms(ShadowMap* s) {
     rlDisableShader();
     rlSetShader(rlGetShaderIdDefault(), rlGetShaderLocsDefault());
 }
+
+// Array uniforms are queried as "name" on most drivers, but GLSL only
+// guarantees the "name[0]" spelling. Try both so a strict driver cannot leave
+// every light slot at location -1 (which silently disables lamp lighting).
+static int GetArrayLoc(unsigned int prog, const char* name) {
+    int loc = rlGetLocationUniform(prog, name);
+    if (loc < 0) {
+        char buf[64];
+        snprintf(buf, sizeof(buf), "%s[0]", name);
+        loc = rlGetLocationUniform(prog, buf);
+    }
+    return loc;
+}
+
+// Load a cube depth program's constant uniforms. The program must be active.
+static void SetCubeUniforms(ShadowMap* s, Vector3 eye) {
+    if (s->locCubeNear >= 0) rlSetUniform(s->locCubeNear, &s->lampNear, RL_SHADER_UNIFORM_FLOAT, 1);
+    if (s->locCubeFar >= 0) rlSetUniform(s->locCubeFar, &s->lampFar, RL_SHADER_UNIFORM_FLOAT, 1);
+    if (s->locCubeLightPos >= 0) rlSetUniform(s->locCubeLightPos, &eye, RL_SHADER_UNIFORM_VEC3, 1);
+}
+
+// ---------------------------------------------------------------------------
+// Public API
+// ---------------------------------------------------------------------------
 
 void Shadow_Init(ShadowMap* s) {
     memset(s, 0, sizeof(*s));
@@ -345,16 +452,19 @@ void Shadow_Init(ShadowMap* s) {
     s->fogRange = 65.0f;
     s->fogMax = 0.78f;
     s->quality = SHADOW_QUAL_ULTRA;
-    s->halfSize = 46.0f;
-    s->focusDist = 16.0f;
+    s->halfSize = 52.0f;
+    s->focusDist = 17.0f;
     s->worldLimit = 50.0f;
+    s->lampNear = 0.16f;
+    s->lampFar = 28.0f;
     // Three-quarter key light from the south-west. The classic spawn faces
     // north, so the old north-east sun backlit every wall in view and cast
     // its shadows away from the camera. This angle lights the road-facing
     // walls and throws readable shadows across the street.
     s->sunDir = Vector3Normalize((Vector3){ -90.0f, 70.0f, 90.0f });
 
-    s->depthProg = rlLoadShaderProgram(kDepthVS, kDepthFS);
+    s->depthProg = rlLoadShaderProgram(kSunVS, kSunFS);
+    s->cubeProg = rlLoadShaderProgram(kCubeVS, kCubeFS);
     s->litProg = rlLoadShaderProgram(kLitVS, kLitFS);
     if (s->depthProg == 0 || s->litProg == 0) {
         TraceLog(LOG_WARNING, "Shadow programs failed to compile; shadows disabled");
@@ -362,9 +472,14 @@ void Shadow_Init(ShadowMap* s) {
         s->enabled = false;
         return;
     }
+    if (s->cubeProg == 0) {
+        TraceLog(LOG_WARNING, "Point-light cube program failed to compile; lamp shadows disabled");
+        s->lampShadows = false;
+    }
     s->available = true;
 
     FillLocs(s->depthLocs, s->depthProg, "mvp", NULL, NULL, NULL, NULL);
+    FillLocs(s->cubeLocs, s->cubeProg, "mvp", NULL, NULL, NULL, NULL);
     FillLocs(s->litLocs, s->litProg, "mvp", NULL, NULL, NULL, NULL);
 
     s->locLightVP = rlGetLocationUniform(s->litProg, "lightVP");
@@ -385,14 +500,16 @@ void Shadow_Init(ShadowMap* s) {
     s->locFogRange = rlGetLocationUniform(s->litProg, "fogRange");
     s->locFogMax = rlGetLocationUniform(s->litProg, "fogMax");
     s->locLightCount = rlGetLocationUniform(s->litProg, "lightCount");
-    s->locLightPos = rlGetLocationUniform(s->litProg, "lightPos");     // resolves [0]
-    s->locLightColor = rlGetLocationUniform(s->litProg, "lightColor");
-    s->locLightRadius = rlGetLocationUniform(s->litProg, "lightRadius");
+    s->locLightPos = GetArrayLoc(s->litProg, "lightPos");
+    s->locLightColor = GetArrayLoc(s->litProg, "lightColor");
+    s->locLightRadius = GetArrayLoc(s->litProg, "lightRadius");
     s->locSpecK = rlGetLocationUniform(s->litProg, "specK");
+    s->locRough = rlGetLocationUniform(s->litProg, "roughness");
     s->locSat = rlGetLocationUniform(s->litProg, "sat");
     s->locCon = rlGetLocationUniform(s->litProg, "contrast");
+    s->locExposure = rlGetLocationUniform(s->litProg, "exposure");
     s->locLampAtlas = rlGetLocationUniform(s->litProg, "lampAtlas");
-    s->locLampMap = rlGetLocationUniform(s->litProg, "lampMap");     // resolves [0]
+    s->locLampMap = GetArrayLoc(s->litProg, "lampMap");
     s->locLampTiles = rlGetLocationUniform(s->litProg, "lampTiles");
     s->locLampNear = rlGetLocationUniform(s->litProg, "lampNear");
     s->locLampFar = rlGetLocationUniform(s->litProg, "lampFar");
@@ -401,29 +518,40 @@ void Shadow_Init(ShadowMap* s) {
     s->locBlkStride = rlGetLocationUniform(s->litProg, "blkStride");
     s->locLampDynTex = rlGetLocationUniform(s->litProg, "lampDyn");
     s->locLampDynTiles = rlGetLocationUniform(s->litProg, "lampDynTiles");
-    s->locLampDynSlot = rlGetLocationUniform(s->litProg, "lampDynSlot"); // [0]
+    s->locLampDynSlot = GetArrayLoc(s->litProg, "lampDynSlot");
+
+    if (s->cubeProg) {
+        s->locCubeNear = rlGetLocationUniform(s->cubeProg, "nearP");
+        s->locCubeFar = rlGetLocationUniform(s->cubeProg, "farP");
+        s->locCubeLightPos = rlGetLocationUniform(s->cubeProg, "lightPos");
+    }
 
     // per-frame actor atlas: SHADOW_DYN_LAMPS lamps x 6 faces, 3 tiles/row
-    s->lampDynRT = LoadRenderTexture(SHADOW_DYN_TILE*3, SHADOW_DYN_TILE*2*SHADOW_DYN_LAMPS);
+    s->lampDynRT = LoadRenderTexture(SHADOW_DYN_TILE*3,
+                                     SHADOW_DYN_TILE*2*SHADOW_DYN_LAMPS);
     if (s->lampDynRT.id) {
         SetTextureFilter(s->lampDynRT.texture, TEXTURE_FILTER_POINT);
         rlTextureParameters(s->lampDynRT.texture.id, RL_TEXTURE_WRAP_S, RL_TEXTURE_WRAP_CLAMP);
         rlTextureParameters(s->lampDynRT.texture.id, RL_TEXTURE_WRAP_T, RL_TEXTURE_WRAP_CLAMP);
     }
-    s->lampDynLamps[0] = s->lampDynLamps[1] = -1;
+    s->lampDynReady = false;
 
     // static uniforms (bound once; program must be active for upload)
     rlDrawRenderBatchActive();
     rlEnableShader(s->litProg);
     Vector3 sun = s->sunDir;
-    Vector3 sunCol = { 1.04f, 0.95f, 0.80f };
-    Vector3 ambSky = { 0.46f, 0.54f, 0.68f };
-    Vector3 ambGnd = { 0.34f, 0.31f, 0.28f };
+    // Warm key light against a cool sky bounce. The sun/ambient ratio is what
+    // gives the blocky world readable shadows: shadowed concrete keeps its
+    // blue-grey bounce, sunlit faces clip toward warm white without washing
+    // the entire frame out.
+    Vector3 sunCol = { 1.16f, 1.03f, 0.84f };
+    Vector3 ambSky = { 0.36f, 0.43f, 0.55f };
+    Vector3 ambGnd = { 0.27f, 0.24f, 0.21f };
     Vector3 fogCol = s->fogColor;
-    float bias = 0.00025f;
-    float normOff = 0.04f;
+    float bias = 0.00030f;
+    float normOff = 0.035f;
     float fogStart = s->fogStart, fogRange = s->fogRange, fogMax = s->fogMax;
-    float specK = 0.13f, sat = 1.07f, con = 1.04f;
+    float specK = 0.26f, rough = 0.42f, sat = 1.06f, con = 1.08f, exposure = 1.03f;
     if (s->locSunDir >= 0) rlSetUniform(s->locSunDir, &sun, RL_SHADER_UNIFORM_VEC3, 1);
     if (s->locSunColor >= 0) rlSetUniform(s->locSunColor, &sunCol, RL_SHADER_UNIFORM_VEC3, 1);
     if (s->locAmbSky >= 0) rlSetUniform(s->locAmbSky, &ambSky, RL_SHADER_UNIFORM_VEC3, 1);
@@ -435,12 +563,14 @@ void Shadow_Init(ShadowMap* s) {
     if (s->locFogRange >= 0) rlSetUniform(s->locFogRange, &fogRange, RL_SHADER_UNIFORM_FLOAT, 1);
     if (s->locFogMax >= 0) rlSetUniform(s->locFogMax, &fogMax, RL_SHADER_UNIFORM_FLOAT, 1);
     if (s->locSpecK >= 0) rlSetUniform(s->locSpecK, &specK, RL_SHADER_UNIFORM_FLOAT, 1);
+    if (s->locRough >= 0) rlSetUniform(s->locRough, &rough, RL_SHADER_UNIFORM_FLOAT, 1);
     if (s->locSat >= 0) rlSetUniform(s->locSat, &sat, RL_SHADER_UNIFORM_FLOAT, 1);
     if (s->locCon >= 0) rlSetUniform(s->locCon, &con, RL_SHADER_UNIFORM_FLOAT, 1);
+    if (s->locExposure >= 0) rlSetUniform(s->locExposure, &exposure, RL_SHADER_UNIFORM_FLOAT, 1);
     rlDisableShader();
     rlSetShader(rlGetShaderIdDefault(), rlGetShaderLocsDefault());
 
-    if (s->locLightVP < 0 || s->locShadowMap < 0) {
+    if (s->locLightVP < 0 || s->locShadowMap < 0 || s->locLightPos < 0) {
         TraceLog(LOG_WARNING, "Shadow uniforms missing; shadows disabled");
         s->available = false;
         s->enabled = false;
@@ -451,18 +581,22 @@ void Shadow_Init(ShadowMap* s) {
     BuildLightMatrices(s, (Vector3){ 0, 1, 0 });
 }
 
-// Bake static lamp shadows into a 3-wide x (2*lamp) atlas of 90-degree
-// perspective faces (256px tiles). Static world geometry only, so this runs
-// ONCE: the samplers see tiny lights casting real shadows at zero per-frame
-// caster cost. The depth program packs 1 - gl_FragCoord.z exactly like the
-// sun map, and the shader reconstructs the same value from the distance.
+int Shadow_LampDynSlot(const ShadowMap* s, int lampIndex) {
+    if (!s->lampDynReady || lampIndex < 0 || lampIndex >= s->lampCount) return -1;
+    return lampIndex < SHADOW_DYN_LAMPS ? lampIndex : -1;
+}
+
 void Shadow_BakeLamps(ShadowMap* s, const Vector3* lampPos, int count,
                       ShadowCasterFn drawCasters, void* user) {
-    if (!s->available || !drawCasters) return;
+    if (!s->available || !s->cubeProg || !drawCasters) return;
     if (count > SHADOW_MAX_BAKED_LAMPS) count = SHADOW_MAX_BAKED_LAMPS;
-    if (count <= 0) return;
+    if (count <= 0) {
+        s->lampShadows = false;
+        s->lampCount = 0;
+        return;
+    }
 
-    const int TILE = 256;
+    const int TILE = SHADOW_LAMP_TILE;
     int W = TILE*3;
     int H = TILE*2*count;
     if (s->lampRT.id) UnloadRenderTexture(s->lampRT);
@@ -478,8 +612,6 @@ void Shadow_BakeLamps(ShadowMap* s, const Vector3* lampPos, int count,
 
     s->lampCount = count;
     for (int i = 0; i < count; i++) s->lampPos[i] = lampPos[i];
-    s->lampNear = 0.18f;
-    s->lampFar = 24.0f;
 
     Matrix savedProj = rlGetMatrixProjection();
     Matrix savedView = rlGetMatrixModelview();
@@ -487,8 +619,16 @@ void Shadow_BakeLamps(ShadowMap* s, const Vector3* lampPos, int count,
     rlDrawRenderBatchActive();
     rlEnableDepthTest();
     rlEnableDepthMask();
-    rlSetShader(s->depthProg, s->depthLocs);
+    rlDisableScissorTest();
+    rlSetShader(s->cubeProg, s->cubeLocs);
+    rlEnableShader(s->cubeProg);
+    SetCubeUniforms(s, (Vector3){ 0, 0, 0 });
+
     BeginTextureMode(s->lampRT);
+    // Clear the whole atlas exactly once. glClear ignores glViewport, so a
+    // clear inside the per-face loop would wipe every previously rendered
+    // face (the old bake did exactly that and silently kept only the last
+    // tile). Distinct faces own distinct pixels, so one clear is enough.
     ClearBackground(BLACK);
 
     static const Vector3 fdirs[6] = {
@@ -499,62 +639,47 @@ void Shadow_BakeLamps(ShadowMap* s, const Vector3* lampPos, int count,
     };
     Matrix proj = MatrixPerspective(90.0*DEG2RAD, 1.0f, s->lampNear, s->lampFar);
     for (int L = 0; L < count; L++) {
+        // Flush the previous lamp's last face BEFORE changing lightPos: the
+        // cube program reads lightPos at flush time, so updating it first
+        // would bake one face per lamp with the next lamp's origin.
+        rlDrawRenderBatchActive();
+        Vector3 eye = s->lampPos[L];
+        SetCubeUniforms(s, eye);
         for (int face = 0; face < 6; face++) {
+            // rlgl batches vertices and applies one MVP per flush, so two
+            // faces in one batch would replay under the last face's view (the
+            // old code did exactly that: only the final tile was valid).
+            if (face > 0) rlDrawRenderBatchActive();
             int tile = L*6 + face;
             rlViewport((tile % 3)*TILE, (tile / 3)*TILE, TILE, TILE);
-            ClearBackground(BLACK);
-            Vector3 eye = s->lampPos[L];
-            Vector3 tgt = Vector3Add(eye, fdirs[face]);
-            Matrix view = MatrixLookAt(eye, tgt, fups[face]);
+            Matrix view = MatrixLookAt(eye, Vector3Add(eye, fdirs[face]), fups[face]);
             rlSetMatrixProjection(proj);
             rlSetMatrixModelview(view);
             drawCasters(user);
         }
     }
+    rlDrawRenderBatchActive(); // flush the last face while its FBO is bound
 
+    rlDisableShader();
     rlSetShader(rlGetShaderIdDefault(), rlGetShaderLocsDefault());
     EndTextureMode();
     rlSetMatrixProjection(savedProj);
     rlSetMatrixModelview(savedView);
     s->lampShadows = true;
-    TraceLog(LOG_INFO, "Lamp shadows baked: %d lamps, atlas %dx%d", count, W, H);
-}
-
-int Shadow_LampDynSlot(const ShadowMap* s, int lampIndex) {
-    if (!s->lampDynReady || lampIndex < 0) return -1;
-    for (int i = 0; i < SHADOW_DYN_LAMPS; i++)
-        if (s->lampDynLamps[i] == lampIndex) return i;
-    return -1;
+    TraceLog(LOG_INFO, "Lamp shadows baked: %d lights, atlas %dx%d", count, W, H);
 }
 
 void Shadow_UpdateLampDyn(ShadowMap* s, Vector3 camPos, const Vector3* lampPos,
-                          int lampCount, ShadowCasterFn drawActors, void* user) {
+                          int lampCount, ShadowActorCasterFn drawActors,
+                          void* user) {
+    (void)camPos;
     s->lampDynReady = false;
-    s->lampDynLamps[0] = s->lampDynLamps[1] = -1;
-    if (!s->available || !s->enabled || !s->lampShadows || s->lampDynRT.id == 0) return;
+    if (!s->available || !s->enabled || !s->lampShadows || !s->cubeProg ||
+        !drawActors || s->lampDynRT.id == 0)
+        return;
 
-    // pick the nearest SHADOW_DYN_LAMPS lamps inside SHADOW_DYN_RANGE:
-    // beyond it the actor's shadow would be sub-pixel in the pool anyway
-    float bd[SHADOW_DYN_LAMPS];
-    for (int i = 0; i < SHADOW_DYN_LAMPS; i++) bd[i] = 1e30f;
-    int n = lampCount < SHADOW_MAX_BAKED_LAMPS ? lampCount : SHADOW_MAX_BAKED_LAMPS;
-    for (int i = 0; i < n; i++) {
-        float dx = lampPos[i].x - camPos.x, dz = lampPos[i].z - camPos.z;
-        float d2 = dx*dx + dz*dz;
-        if (d2 > SHADOW_DYN_RANGE*SHADOW_DYN_RANGE) continue;
-        for (int k = 0; k < SHADOW_DYN_LAMPS; k++) {
-            if (d2 < bd[k]) {
-                for (int m = SHADOW_DYN_LAMPS - 1; m > k; m--) {
-                    bd[m] = bd[m - 1];
-                    s->lampDynLamps[m] = s->lampDynLamps[m - 1];
-                }
-                bd[k] = d2;
-                s->lampDynLamps[k] = i;
-                break;
-            }
-        }
-    }
-    if (s->lampDynLamps[0] < 0) return;
+    int n = lampCount < SHADOW_DYN_LAMPS ? lampCount : SHADOW_DYN_LAMPS;
+    if (n <= 0) return;
 
     int T = SHADOW_DYN_TILE;
     Matrix savedProj = rlGetMatrixProjection();
@@ -563,7 +688,11 @@ void Shadow_UpdateLampDyn(ShadowMap* s, Vector3 camPos, const Vector3* lampPos,
     rlDrawRenderBatchActive();
     rlEnableDepthTest();
     rlEnableDepthMask();
-    rlSetShader(s->depthProg, s->depthLocs);
+    rlDisableScissorTest();
+    rlSetShader(s->cubeProg, s->cubeLocs);
+    rlEnableShader(s->cubeProg);
+    SetCubeUniforms(s, (Vector3){ 0, 0, 0 });
+
     BeginTextureMode(s->lampDynRT);
     ClearBackground(BLACK); // empty depth = lit (same convention as the bake)
 
@@ -574,20 +703,23 @@ void Shadow_UpdateLampDyn(ShadowMap* s, Vector3 camPos, const Vector3* lampPos,
         { 0, -1, 0 }, { 0, -1, 0 }, { 0, 0, 1 }, { 0, 0, -1 }, { 0, -1, 0 }, { 0, -1, 0 }
     };
     Matrix proj = MatrixPerspective(90.0*DEG2RAD, 1.0f, s->lampNear, s->lampFar);
-    for (int slot = 0; slot < SHADOW_DYN_LAMPS; slot++) {
-        if (s->lampDynLamps[slot] < 0) continue;
-        Vector3 eye = lampPos[s->lampDynLamps[slot]];
+    for (int L = 0; L < n; L++) {
+        rlDrawRenderBatchActive(); // flush the previous lamp with its own lightPos
+        Vector3 eye = lampPos[L];
+        SetCubeUniforms(s, eye);
         for (int face = 0; face < 6; face++) {
-            int tile = slot*6 + face;
+            if (face > 0) rlDrawRenderBatchActive(); // flush previous face matrix
+            int tile = L*6 + face;
             rlViewport((tile % 3)*T, (tile / 3)*T, T, T);
-            ClearBackground(BLACK);
             Matrix view = MatrixLookAt(eye, Vector3Add(eye, fdirs[face]), fups[face]);
             rlSetMatrixProjection(proj);
             rlSetMatrixModelview(view);
-            drawActors(user);
+            drawActors(user, L, eye);
         }
     }
+    rlDrawRenderBatchActive(); // flush the last face while its FBO is bound
 
+    rlDisableShader();
     rlSetShader(rlGetShaderIdDefault(), rlGetShaderLocsDefault());
     EndTextureMode();
     rlSetMatrixProjection(savedProj);
@@ -612,13 +744,14 @@ void Shadow_SetWorldLimit(ShadowMap* s, float limit) {
     s->worldLimit = limit;
     // The 256 m city needs a wider box so shadows still cover the street the
     // player is standing in. Classic stays at the tighter, higher-detail box.
-    s->halfSize = (limit > 80.0f) ? 58.0f : 46.0f;
+    s->halfSize = (limit > 80.0f) ? 64.0f : 52.0f;
     TraceLog(LOG_INFO, "Shadow volume: world %.0f m, half-extent %.0f m",
              limit, s->halfSize);
 }
 
 void Shadow_Unload(ShadowMap* s) {
     if (s->depthProg) { rlUnloadShaderProgram(s->depthProg); s->depthProg = 0; }
+    if (s->cubeProg) { rlUnloadShaderProgram(s->cubeProg); s->cubeProg = 0; }
     if (s->litProg) { rlUnloadShaderProgram(s->litProg); s->litProg = 0; }
     if (s->rt.id) UnloadRenderTexture(s->rt);
     if (s->lampRT.id) UnloadRenderTexture(s->lampRT);
@@ -688,6 +821,7 @@ void Shadow_BeginCasterPass(ShadowMap* s) {
     rlDrawRenderBatchActive();
     rlEnableDepthTest();
     rlEnableDepthMask();
+    rlDisableScissorTest();
     rlSetShader(s->depthProg, s->depthLocs); // flushes pending draws first
     BeginTextureMode(s->rt);
     ClearBackground(BLACK); // = far depth under our packing convention
@@ -700,6 +834,8 @@ void Shadow_BeginCasterPass(ShadowMap* s) {
 
 void Shadow_EndCasterPass(ShadowMap* s) {
     if (!s->available || !s->enabled) return;
+    rlDrawRenderBatchActive();
+    rlDisableShader();
     rlSetShader(rlGetShaderIdDefault(), rlGetShaderLocsDefault());
     EndTextureMode();
     rlSetMatrixProjection(s->savedProj);
@@ -711,7 +847,7 @@ void Shadow_ApplyLit(ShadowMap* s, Vector3 camPos, const PointLight* lights, int
     rlSetShader(s->litProg, s->litLocs); // flushes pending default draws
     rlEnableShader(s->litProg);
     if (s->locLightVP >= 0) rlSetUniformMatrix(s->locLightVP, s->lightVP);
-    float shadowOn = s->enabled ? 1.0f : 0.0f;
+    float shadowOn = (s->enabled && s->rt.id) ? 1.0f : 0.0f;
     if (s->locShadowOn >= 0) rlSetUniform(s->locShadowOn, &shadowOn, RL_SHADER_UNIFORM_FLOAT, 1);
     if (s->locShadowMap >= 0 && s->rt.id) {
         // rlSetUniformSampler registers the texture in rlgl's batch state
@@ -750,22 +886,28 @@ void Shadow_ApplyLit(ShadowMap* s, Vector3 camPos, const PointLight* lights, int
     // make a light sample the atlas by accident.
     if (s->locLampMap >= 0) {
         int map[SHADOW_MAX_LIGHTS];
-        for (int i = 0; i < SHADOW_MAX_LIGHTS; i++)
-            map[i] = (s->enabled && s->lampShadows && i < n) ? lights[i].lampIndex : -1;
+        for (int i = 0; i < SHADOW_MAX_LIGHTS; i++) {
+            int li = (s->enabled && s->lampShadows && i < n) ? lights[i].lampIndex : -1;
+            if (li < 0 || li >= s->lampCount) li = -1;
+            map[i] = li;
+        }
         rlSetUniform(s->locLampMap, map, RL_SHADER_UNIFORM_INT, SHADOW_MAX_LIGHTS);
     }
-    if (s->enabled && s->lampShadows && s->locLampAtlas >= 0) {
+    if (s->enabled && s->lampShadows && s->lampRT.id && s->locLampAtlas >= 0) {
         rlSetUniformSampler(s->locLampAtlas, s->lampRT.texture.id);
         float tiles[2] = { 3.0f, (float)(s->lampCount*2) };
         if (s->locLampTiles >= 0) rlSetUniform(s->locLampTiles, tiles, RL_SHADER_UNIFORM_VEC2, 1);
         if (s->locLampNear >= 0) rlSetUniform(s->locLampNear, &s->lampNear, RL_SHADER_UNIFORM_FLOAT, 1);
         if (s->locLampFar >= 0) rlSetUniform(s->locLampFar, &s->lampFar, RL_SHADER_UNIFORM_FLOAT, 1);
     }
-    // per-frame actor shadows for the two nearest lamps: slot map + atlas
+    // per-frame actor shadows for every map light that has a dynamic slot
     if (s->locLampDynSlot >= 0) {
         int slots[SHADOW_MAX_LIGHTS];
-        for (int i = 0; i < SHADOW_MAX_LIGHTS; i++)
-            slots[i] = (s->enabled && s->lampDynReady && i < n) ? lights[i].dynSlot : -1;
+        for (int i = 0; i < SHADOW_MAX_LIGHTS; i++) {
+            int ds = (s->enabled && s->lampDynReady && i < n) ? lights[i].dynSlot : -1;
+            if (ds < 0 || ds >= SHADOW_DYN_LAMPS) ds = -1;
+            slots[i] = ds;
+        }
         rlSetUniform(s->locLampDynSlot, slots, RL_SHADER_UNIFORM_INT, SHADOW_MAX_LIGHTS);
     }
     if (s->enabled && s->lampDynReady && s->lampDynRT.id && s->locLampDynTex >= 0) {
@@ -781,5 +923,6 @@ void Shadow_Release(ShadowMap* s) {
     // expires with the next flush, and all later texture binds (viewmodel
     // RT, font glyphs) use unit 0 as usual.
     rlActiveTextureSlot(0);
+    rlDisableShader();
     rlSetShader(rlGetShaderIdDefault(), rlGetShaderLocsDefault());
 }

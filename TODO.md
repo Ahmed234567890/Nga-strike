@@ -281,7 +281,40 @@
       authoritative; remote clients only see the shot event/muzzle flash)
 - [ ] Optional bullet penetration/ricochet and impact-normal effects
 
+## Lighting Engine v4 & Cheat Menu ✅ DONE
+- [x] Rewrote `shadows.c`/`shadows.h` into a forward lit engine with a PCSS
+      sun pass and up to 24 point lights; all 12 map lights (barrel lamps,
+      street lamps, accent floods) get baked cube shadows in a 3×24 atlas plus
+      a per-frame 3×24 actor atlas (player, enemies, remote players, loose
+      barrels)
+- [x] Fixed the cube-pass batch flush ordering: rlgl applies one modelview per
+      flush, so faces/lights must flush before changing `matrix` **and**
+      `lightPos`; previously every tile was baked with the next lamp's origin
+- [x] Added `GetArrayLoc` so array uniforms also resolve via the GLSL-guaranteed
+      `name[0]` spelling
+- [x] Added GGX specular, hemisphere ambient, contact AO, height fog and filmic
+      tonemapping; rebalanced sun/fill after live screenshots showed clipped
+      ground and crushed shadowed facades
+- [x] Cheat page (`C` in the pause menu): fly, one-hit kill, god mode, infinite
+      ammo, super speed, no recoil, heal+refill, kill all, reset. Locked and
+      auto-cleared in LAN sessions
+- [x] Added `TestCheatState` and `TestOneHitKill` (helmet pop + lethal
+      response, no-cheat absorption) to `tests/test_projectiles.c`
+- [x] Verified live: single-player Esc pauses the timer, cheat page toggles all
+      six modes and Reset clears them, fly ascends; host/client smoke test
+      connects, cheat page shows `MULTIPLAYER - LOCKED`, world keeps running
+      while paused and no peer timeouts appear in logs
+
 ## Open Items
+- [ ] **Actor lamp shadows are solid box silhouettes** — when a lamp is
+      directly behind the local player the 1.9 m body box can cover the whole
+      foreground pool. Splitting the silhouette into torso/head/legs boxes or
+      fading self-shadow could improve this; requires visual tuning on a real
+      GPU (Xephyr runs the full 72-face dynamic pass at 3–5 FPS)
+- [ ] **Performance on real hardware is unmeasured** — Xephyr software GL is
+      far too slow to benchmark the 24-light shader and 72 dynamic cube faces;
+      measure on a GPU and consider lowering dynamic atlas resolution on low
+      quality settings if needed
 - [ ] **Random-city spawns can still be backlit** — the key light is fixed in
       world space, so a spawn that faces the sun gets a flat, low-contrast
       view. Consider per-spawn yaw or a slightly stronger sky fill. Visual

@@ -14,7 +14,7 @@ Play solo against AI enemies, or jump into a LAN match with up to 4 players — 
 - **Explosive barrels** — shoot them to clear a room. The blast is a layered GTA-style effect: a CC0 fire/smoke flipbook, additive rolling fire and glow, buoyant smoke, a ground dust collar and shockwave ring, tumbling metal debris, ember streaks, a strong flickering blast light, a brief screen flash and a flat soot scorch. They hurt you too.
 - **Pickups** — health and ammo crates that respawn on a timer. Random cities scatter them through sites and around the road network, and generation checks that every one is reachable.
 - **Movement** — sprint, jump, aim-down-sights with per-weapon world FOV and sensitivity, and a spawn shield after respawning. The first-person gun keeps its own fixed FOV, so the ADS world zoom does not balloon the model.
-- **Rendering** — dynamic shadow maps (off / low / high / ultra) that follow the player across 256 m maps, with slope-scaled bias, contact AO, colored point lights and specular pools, height/distance fog, particles, tracers, bullet decals, layered barrel explosions and fully modelled first-person viewmodels with articulated hands, slide/bolt/reload/switch animation. The sky sun and its glow track the shadow light, so the visible sun always matches the shadows. Bots outside the view frustum are culled and distant bots use a cheaper model; random-map sun shadows use a lightweight caster pass while Classic keeps the full lit-shadow pass.
+- **Rendering** — a forward lit lighting engine (off / low / high / ultra) with a PCSS sun shadow volume that follows the player across 256 m maps, baked cube shadows for every barrel lamp, street lamp and accent flood, per-frame actor shadows in every lamp pool, GGX specular, hemisphere ambient, contact AO, height/distance fog and filmic tone mapping. Also particles, tracers, bullet decals, layered barrel explosions and fully modelled first-person viewmodels with articulated hands, slide/bolt/reload/switch animation. The sky sun and its glow track the shadow light, so the visible sun always matches the shadows. Bots outside the view frustum are culled and distant bots use a cheaper model; random-map sun shadows use a lightweight caster pass while Classic keeps the full lit-shadow pass.
 - **HUD** — a top-left match strip (kills, score, timer and the live map name), a bottom-left vitals panel with a 16-segment health bar, wound state and spawn-shield countdown, and a bottom-right weapon block with ammo-state slot tabs, a large magazine/reserve readout, magazine bar and staged reload progress. Hitmarkers, headshot banners and directional damage indicators sit on top.
 
 ## Maps
@@ -195,6 +195,7 @@ Running with no flags starts single-player, exactly as before.
 | `R` | Reload |
 | `1` `2` `3` / Mouse wheel | Switch weapon |
 | `Esc` | Settings menu (single-player pauses the world; multiplayer keeps it running) |
+| `C` | Cheats page in the pause menu (solo only) |
 | `F6` | Toggle sun shadows (sun/ambient/point lighting stays on) |
 | `F11` | Toggle fullscreen |
 | `F12` | Save a screenshot as `nga_shot_NNN.png` |
@@ -323,19 +324,45 @@ build self-contained.
 
 ### Lighting and shadows
 
-- The sun is a fixed south-west three-quarter key light. Its shadow volume
-  follows the player anywhere inside the playable map, so shadows do not stop
-  at the middle of the 100 m or 256 m cities. Classic uses a 46 m half-extent
-  box; maps with a half-extent above 80 m (the 256 m city) use 58 m.
+- The lighting engine is a forward lit shader with a fixed south-west sun and
+  up to 24 point lights. The sun uses packed-depth PCF/PCSS (low 1024, high
+  2048, ultra 4096) with slope-scaled bias, a soft volume-edge fade and a
+  camera-following shadow volume that covers the whole 100 m or 256 m city.
+- Every map light casts shadows: barrel lamps (warm orange), street lamps
+  (cool white) and accent floods (cyan/violet). Their six cube faces are baked
+  once into a 3×24 tile atlas when the map loads, so a street lamp keeps its
+  slot even when a nearby barrel is destroyed or respawns.
+- Actors cast per-frame shadows in every lamp pool through a second 3×24
+  atlas (player, enemies, remote players and loose barrels). The lamp that
+  owns a barrel skips that barrel, so a lamp never shadows itself.
+- Lighting also includes GGX specular highlights, hemisphere sky/ground
+  ambient, a cheap contact-AO term, height/distance fog and filmic tone
+  mapping with a warm key/cool fill balance. The blocky art style is
+  unchanged: geometry is still flat-coloured boxes.
 - `F6` (and the **Shadows: off** setting) removes shadow sampling only. Sun,
   ambient and lamp lighting stay on, so turning shadows off does not flatten
   the world to unlit vertex colours.
 - The sky dome, sun disc and glow are placed along the same `sunDir` used by
-  the shadow light. The sun is camera-relative, so it stays aligned with the
-  shadows on every map size.
-- Shadow quality trades map resolution and softness for speed (low 1024,
-  high 2048, ultra 4096). The shader adds slope-scaled bias, a soft volume-edge
-  fade, contact AO, lamp specular, height fog and dithering.
+  the shadow light, so the visible sun always matches the shadows.
+
+### Cheats
+
+Press `C` in the pause menu (or click the **CHEATS** tab) to open the solo
+sandbox page. Cheats are refused and shown as **LOCKED** while a LAN session is
+active, and any active cheat is cleared automatically when a net session
+starts.
+
+| Cheat | Effect |
+| --- | --- |
+| Fly Mode | Collision-free 3D flight: `WASD` move, mouse look, `Space` up, `Ctrl` down, `Shift` boost. Leaving fly mode teleports the physics capsule back to the player. |
+| One-Hit Kill | Every enemy hit is lethal; a helmet still pops and the shot counts as a headshot. |
+| God Mode | Keeps spawn protection topped up so damage is ignored. |
+| Infinite Ammo | Firing does not consume magazine rounds. |
+| Super Speed | 1.85× movement speed. |
+| No Recoil | Removes pitch/yaw kick and recoil-back. |
+| Heal + Refill | Restores health and refills every magazine and reserve. |
+| Kill All Enemies | Applies lethal damage to every living bot. |
+| Reset Cheats | Turns every cheat off and restores normal speed. |
 
 ## Settings
 
