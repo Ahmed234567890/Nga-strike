@@ -29,7 +29,7 @@ Documentation rules live in [`AGENTS.md`](AGENTS.md).
   `ninja check` and `ninja check-mj` all pass. A Xephyr smoke run loaded
   `assets/images/fx_explosion.png` as a 1536×1536 / 64-frame atlas and
   attempted the relocated audio files; Xephyr has no audio device, so the
-  usual sound-creation fallback warnings remain. Commit: `PENDING`.
+  usual sound-creation fallback warnings remain. Commit: `2ff75ed`.
 
 ### Lighting/shadow engine rewrite (v4) and solo cheat menu
 
