@@ -6,7 +6,7 @@ are kept for provenance and to make the licence auditable.
 
 Accessed 2026-12-14.
 
-## `fx_explosion.png` — explosion flipbook atlas
+## `assets/images/fx_explosion.png` — explosion flipbook atlas
 
 - **Work:** “512x512 explosion”
 - **Author:** johndekale
@@ -24,7 +24,7 @@ Accessed 2026-12-14.
   - No frame content was otherwise repainted; the original RGBA frames remain
     in the atlas.
 
-## `explosion.mp3` — barrel blast sound
+## `assets/audio/explosion.mp3` — barrel blast sound
 
 - **Work:** “Chunky Explosion”
 - **Author:** Joth
@@ -37,7 +37,7 @@ Accessed 2026-12-14.
 
 The game never requires these files to start:
 
-- Missing `fx_explosion.png` → a generated soft-puff atlas is used and a
-  warning is logged.
-- Missing `explosion.mp3` → the explosion falls back to pitched sniper/AKR
-  shot samples.
+- Missing `assets/images/fx_explosion.png` → a generated soft-puff atlas is
+  used and a warning is logged.
+- Missing `assets/audio/explosion.mp3` → the explosion falls back to pitched
+  sniper/AKR shot samples.

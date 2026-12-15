@@ -1,4 +1,4 @@
-#include "physworld.h"
+#include "physics/physworld.h"
 
 #include <math.h>
 #include <stdio.h>

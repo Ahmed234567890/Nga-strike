@@ -2,7 +2,7 @@
 #define PHYSWORLD_H
 
 #include "common.h"
-#include "world.h"
+#include "world/world.h"
 
 // MuJoCo-backed live character physics. This is the "native" build path used
 // by nga_strike_mj: players and (later) enemies are upright capsule bodies

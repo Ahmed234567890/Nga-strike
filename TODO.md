@@ -305,6 +305,14 @@
       connects, cheat page shows `MULTIPLAYER - LOCKED`, world keeps running
       while paused and no peer timeouts appear in logs
 
+## Repository Layout ✅ DONE
+- [x] Moved all sources under `src/` by subsystem: `core/`, `game/`, `ai/`,
+      `world/`, `net/`, `player/`, `physics/`, `render/`, `ui/`
+- [x] Moved sounds to `assets/audio/`, the explosion atlas to
+      `assets/images/`, and reference material to `docs/`
+- [x] Updated includes and `build.ninja` for the new paths; all builds and
+      both regression suites pass
+
 ## Open Items
 - [ ] **Actor lamp shadows are solid box silhouettes** — when a lamp is
       directly behind the local player the 1.9 m body box can cover the whole
@@ -320,9 +328,9 @@
       view. Consider per-spawn yaw or a slightly stronger sky fill. Visual
       verification is manual: XTest relative mouse motion does not reach the
       game camera in Xephyr.
-- [ ] **G1: Enemies are pinned to the ground** — `enemy.c` forces y ≈ 0.9 every
-      frame, so enemies can't stand on platforms/raised geometry (they clip it).
-      Needs a design pass plus on-platform visual testing.
+- [ ] **G1: Enemies are pinned to the ground** — `src/ai/enemy.c` forces y ≈ 0.9
+      every frame, so enemies can't stand on platforms/raised geometry (they
+      clip it). Needs a design pass plus on-platform visual testing.
 - [ ] **Bot navigation still uses static geometry only** — the 128×128 A* grid
       is rasterized from map collision boxes. Barrels, players and other dynamic
       obstacles are not included, and the fallback is only requested after

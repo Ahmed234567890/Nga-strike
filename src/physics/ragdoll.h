@@ -2,7 +2,7 @@
 #define RAGDOLL_H
 
 #include "common.h"
-#include "world.h"
+#include "world/world.h"
 #include <stdint.h>
 
 // MuJoCo-backed cosmetic ragdolls. The module is optional at build time:

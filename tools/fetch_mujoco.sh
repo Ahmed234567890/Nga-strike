@@ -2,8 +2,8 @@
 # Fetch the MuJoCo runtime used by the optional nga_strike_mj target.
 #
 # MuJoCo is Apache-2.0 and is NOT committed to this repository. The default
-# build (nga_strike) compiles ragdoll.c as no-op stubs and needs nothing from
-# this script. Run it once to populate third_party/mujoco, then build with:
+# build (nga_strike) compiles src/physics/ragdoll.c as no-op stubs and needs
+# nothing from this script. Run it once to populate third_party/mujoco, then build with:
 #
 #   ./tools/fetch_mujoco.sh
 #   ninja nga_strike_mj

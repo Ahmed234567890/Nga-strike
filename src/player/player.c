@@ -1,5 +1,5 @@
-#include "player.h"
-#include "audio.h"
+#include "player/player.h"
+#include "core/audio.h"
 
 void Player_Init(Player* p) {
     p->position = (Vector3){ 0, 0, 0 };

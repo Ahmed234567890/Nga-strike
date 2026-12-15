@@ -1,5 +1,16 @@
 # Nga-Strike — agent notes
 
+## Layout
+
+- C sources and headers live under `src/`, grouped by subsystem: `core/`,
+  `game/`, `ai/`, `world/`, `net/`, `player/`, `physics/`, `render/`, `ui/`.
+  Includes are written from the source root (for example
+  `#include "world/world.h"`); the build adds `-Isrc`.
+- Runtime media lives under `assets/audio/` and `assets/images/`; reference
+  material lives under `docs/`.
+- Build outputs (`nga_strike`, `nga_strike_mj`, `nga_strike_debug`, test
+  binaries) stay at the repository root / `tests/` as before.
+
 ## Documentation is mandatory
 
 The user requires **every change or event to be documented**, not only code changes.

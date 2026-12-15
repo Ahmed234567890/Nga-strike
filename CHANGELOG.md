@@ -6,6 +6,31 @@ Documentation rules live in [`AGENTS.md`](AGENTS.md).
 
 ## 2026-12-15
 
+### Repository reorganized by subsystem
+
+- Moved every C source/header under `src/`, grouped by domain:
+  `src/core/` (settings, audio), `src/game/`, `src/ai/`, `src/world/`
+  (world + pickups), `src/net/` (net + UPnP), `src/player/` (player +
+  weapons), `src/physics/` (physworld + ragdoll), `src/render/` (shadows,
+  FX, damage indicators) and `src/ui/`. `src/main.c` and `src/common.h`
+  stay at the source root.
+- Rewrote project includes to folder-qualified paths (`"world/world.h"`,
+  `"core/audio.h"`, ...) and added `-Isrc` to the build. `build.ninja`
+  now compiles the new paths for `nga_strike`, `nga_strike_debug`,
+  `nga_strike_mj` and every regression test; the projectile test includes
+  `../src/game/game.c` instead of `../game.c`.
+- Moved all sound files to `assets/audio/` and the explosion atlas to
+  `assets/images/`; updated the runtime search paths in `audio.c`/`fx.c`
+  (with legacy fallbacks) and refreshed `assets/CREDITS.md` and the README
+  asset notes.
+- Moved reference material (`raylib_cheatsheet_v6.0.pdf`, `shadowmap.png`)
+  to `docs/`.
+- Verification: `ninja`, `ninja nga_strike_debug`, `ninja nga_strike_mj`,
+  `ninja check` and `ninja check-mj` all pass. A Xephyr smoke run loaded
+  `assets/images/fx_explosion.png` as a 1536×1536 / 64-frame atlas and
+  attempted the relocated audio files; Xephyr has no audio device, so the
+  usual sound-creation fallback warnings remain. Commit: `PENDING`.
+
 ### Lighting/shadow engine rewrite (v4) and solo cheat menu
 
 - **Completely rewrote the lighting and shadow engine** (`shadows.h`/`shadows.c`,

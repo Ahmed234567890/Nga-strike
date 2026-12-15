@@ -1,4 +1,4 @@
-#include "fx.h"
+#include "render/fx.h"
 #include "rlgl.h"
 #include <math.h>
 #include <stdio.h>
@@ -19,12 +19,14 @@ static int gExploRows = 1;
 static int gExploCell = 128;
 
 static Texture2D LoadFxTexture(const char* filename) {
-    char a[512], b[512];
-    snprintf(a, sizeof(a), "./%s", filename);
+    char a[512], b[512], c[512];
+    snprintf(a, sizeof(a), "./assets/images/%s", filename);
     snprintf(b, sizeof(b), "./assets/%s", filename);
+    snprintf(c, sizeof(c), "./%s", filename);
     if (FileExists(a)) return LoadTexture(a);
-    if (FileExists(filename)) return LoadTexture(filename);
     if (FileExists(b)) return LoadTexture(b);
+    if (FileExists(c)) return LoadTexture(c);
+    if (FileExists(filename)) return LoadTexture(filename);
     return (Texture2D){ 0 };
 }
 
@@ -144,7 +146,7 @@ void FX_LoadAssets(void) {
         if (gExploTex.id) UnloadTexture(gExploTex);
         gExploTex = (Texture2D){ 0 };
         MakeFallbackAtlas();
-        TraceLog(LOG_WARNING, "FX: missing assets/fx_explosion.png (using procedural fallback)");
+        TraceLog(LOG_WARNING, "FX: missing assets/images/fx_explosion.png (using procedural fallback)");
     }
     gGlowTex = MakeRadialGlow(128);
     gRingTex = MakeShockRing(256);

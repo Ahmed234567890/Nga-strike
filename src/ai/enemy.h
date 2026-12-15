@@ -2,8 +2,8 @@
 #define ENEMY_H
 
 #include "common.h"
-#include "audio.h"
-#include "world.h"
+#include "core/audio.h"
+#include "world/world.h"
 
 typedef struct {
     bool killed;

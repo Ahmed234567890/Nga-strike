@@ -1,5 +1,5 @@
-#include "physworld.h"
-#include "world.h"
+#include "physics/physworld.h"
+#include "world/world.h"
 
 #include <math.h>
 #include <stdio.h>

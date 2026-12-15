@@ -1,17 +1,19 @@
-#include "audio.h"
+#include "core/audio.h"
 #include <stdio.h>
 #include <string.h>
 
 Sound LoadSoundSafe(const char* filename) {
     char path[512];
-    const char* tries[3];
-    char b1[512], b2[512];
-    snprintf(b1, sizeof(b1), "./%s", filename);
+    const char* tries[4];
+    char b1[512], b2[512], b3[512];
+    snprintf(b1, sizeof(b1), "./assets/audio/%s", filename);
     snprintf(b2, sizeof(b2), "./assets/%s", filename);
+    snprintf(b3, sizeof(b3), "./%s", filename);
     tries[0] = b1;
-    tries[1] = filename;
-    tries[2] = b2;
-    for (int i = 0; i < 3; i++) {
+    tries[1] = b2;
+    tries[2] = b3;
+    tries[3] = filename;
+    for (int i = 0; i < 4; i++) {
         snprintf(path, sizeof(path), "%s", tries[i]);
         if (!FileExists(path)) continue;
         Sound s = LoadSound(path);

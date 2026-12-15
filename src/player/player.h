@@ -2,8 +2,8 @@
 #define PLAYER_H
 
 #include "common.h"
-#include "world.h"
-#include "physworld.h"
+#include "world/world.h"
+#include "physics/physworld.h"
 
 // Movement tuning (m/s and rates). Sprint is animation-driven in game.c via
 // the horizontal speed Player_Update reports back.

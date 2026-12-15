@@ -1,4 +1,4 @@
-#include "damage_fx.h"
+#include "render/damage_fx.h"
 
 void DamageFX_Init(DamageIndicator* inds, int ic, DamageNumber* nums, int nc) {
     for (int i = 0; i < ic; i++) inds[i].timer = 0;

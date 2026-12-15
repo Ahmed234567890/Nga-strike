@@ -1,5 +1,5 @@
-#include "ui.h"
-#include "weapon.h"
+#include "ui/ui.h"
+#include "player/weapon.h"
 #include <stdio.h>
 
 void UI_DrawDamageVignette(float flash, float lowHp) {

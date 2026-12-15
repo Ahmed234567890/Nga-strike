@@ -1,5 +1,5 @@
-#include "enemy.h"
-#include "world.h"
+#include "ai/enemy.h"
+#include "world/world.h"
 
 #include <stdarg.h>
 #include <stdio.h>

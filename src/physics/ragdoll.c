@@ -1,4 +1,4 @@
-#include "ragdoll.h"
+#include "physics/ragdoll.h"
 
 #include <math.h>
 #include <stdio.h>

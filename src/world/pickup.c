@@ -1,5 +1,5 @@
-#include "pickup.h"
-#include "fx.h"
+#include "world/pickup.h"
+#include "render/fx.h"
 
 void Pickup_Init(Pickup* pickups, int count, const Vector3* spots, const PickupType* types) {
     int n = count < MAX_PICKUPS ? count : MAX_PICKUPS;

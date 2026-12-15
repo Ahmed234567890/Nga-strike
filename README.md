@@ -243,9 +243,12 @@ force a rerun.
 Or without ninja:
 
 ```sh
-cc -Wall -Wextra -g -O2 -std=c99 -I. \
-   main.c game.c player.c weapon.c enemy.c pickup.c audio.c world.c ui.c \
-   fx.c damage_fx.c shadows.c settings.c net.c upnp.c ragdoll.c physworld.c \
+cc -Wall -Wextra -g -O2 -std=c99 -Isrc \
+   src/main.c src/game/game.c src/player/player.c src/player/weapon.c \
+   src/ai/enemy.c src/world/pickup.c src/core/audio.c src/world/world.c \
+   src/ui/ui.c src/render/fx.c src/render/damage_fx.c src/render/shadows.c \
+   src/core/settings.c src/net/net.c src/net/upnp.c src/physics/ragdoll.c \
+   src/physics/physworld.c \
    -o nga_strike -lraylib -lm -lminiupnpc
 ```
 
@@ -256,7 +259,7 @@ cc -Wall -Wextra -g -O2 -std=c99 -I. \
 ./nga_strike_mj    # native MuJoCo player physics + shootable ragdolls
 ```
 
-Run it **from the project directory**: sound files and `nga.cfg` are loaded relative to the working directory (sounds are searched in the project folder and in `./assets/`).
+Run it **from the project directory**: `nga.cfg` is loaded relative to the working directory, sounds are searched in `assets/audio/` (with legacy fallbacks), and textures in `assets/images/`.
 
 ### Physics and ragdolls
 
@@ -302,7 +305,7 @@ Run it **from the project directory**: sound files and `nga.cfg` are loaded rela
 Barrel blasts are built from several independent layers rather than one
 particle type:
 
-- a 60-frame CC0 flipbook (`assets/fx_explosion.png`) plays the hero blast:
+- a 60-frame CC0 flipbook (`assets/images/fx_explosion.png`) plays the hero blast:
   white flash, rolling orange fireball, black smoke and wisps;
 - additive fire puffs and a short white-hot/warm glow flash bloom over the
   smoke, so the fireball keeps a hot core while the outer cloud darkens;
@@ -394,32 +397,33 @@ and client sync run normally.
 
 ## Project Layout
 
-| File | Purpose |
+Source code lives under `src/`, grouped by subsystem; build outputs stay at the
+repository root.
+
+| Path | Purpose |
 | --- | --- |
-| `main.c` | Entry point, CLI flags, window loop |
-| `game.c` / `game.h` | Game state, update/draw orchestration, scoring, net event handling |
-| `player.c` / `player.h` | Player movement, collision, respawn; MuJoCo and kinematic paths |
-| `physworld.c` / `physworld.h` | Live MuJoCo character model, input, fixed-step update, raycasts (stubs in the default build) |
-| `ragdoll.c` / `ragdoll.h` | Cosmetic MuJoCo death bodies, shootable raycast/impulse (stubs in the default build) |
-| `weapon.c` / `weapon.h` | Weapon definitions, shooting, viewmodel animation |
-| `enemy.c` / `enemy.h` | Enemy AI, hitboxes, rendering |
-| `pickup.c` / `pickup.h` | Health / ammo pickups |
-| `world.c` / `world.h` | Classic arena, deterministic city generation, collision, connectivity checks and rendering |
-| `shadows.c` / `shadows.h` | Shadow maps and lit shaders |
-| `fx.c`, `damage_fx.c` | Particles, tracers, decals, explosion flipbook/fire/smoke/debris, damage numbers and indicators |
-| `assets/` | CC0 explosion atlas and blast sound; see `assets/CREDITS.md` |
-| `audio.c` / `audio.h` | Sound loading and playback helpers |
-| `ui.c` / `ui.h` | HUD, pause/settings menu, multiplayer overlay |
-| `settings.c` / `settings.h` | Persistent settings (`nga.cfg`) |
-| `net.c` / `net.h` | LAN multiplayer (UDP, host-authoritative) |
+| `src/main.c` | Entry point, CLI flags, window loop |
+| `src/common.h` | Shared constants and structs |
+| `src/game/` | Game state, update/draw orchestration, scoring, net event handling |
+| `src/ai/` | Enemy AI, hitboxes, rendering |
+| `src/world/` | Classic arena, deterministic city generation, collision, connectivity checks, pickups |
+| `src/player/` | Player movement/collision/respawn and weapon handling |
+| `src/net/` | LAN multiplayer (UDP, host-authoritative) and UPnP port mapping |
+| `src/physics/` | MuJoCo character model and cosmetic ragdolls (stubs in the default build) |
+| `src/render/` | Shadow maps/lit shaders, particles, explosion FX, damage numbers/indicators |
+| `src/ui/` | HUD, pause/settings menu, multiplayer overlay |
+| `src/core/` | Persistent settings (`nga.cfg`) and sound loading/playback |
+| `assets/audio/` | Sound files, including the bundled CC0 explosion |
+| `assets/images/` | Explosion flipbook atlas |
+| `assets/CREDITS.md` | CC0 provenance for bundled assets |
+| `docs/` | Reference material: raylib cheatsheet and shadow-map screenshot |
 | `tools/fetch_mujoco.sh` | Pinned MuJoCo download for the optional physics build |
 | `tests/` | In-repo regression tests (`ninja check` / `ninja check-mj`) |
-| `common.h` | Shared constants and structs |
 
 ## Notes
 
-- Optional sounds `hit.mp3`, `enemy_hurt.mp3` and `pickup.mp3` are not bundled. The game logs `Missing sound: ... (using silent fallback)` and keeps going — drop the files in the project folder to enable those events.
-- `assets/fx_explosion.png` and `assets/explosion.mp3` are bundled CC0 assets; both are optional at runtime (generated-sprite and pitched-shot fallbacks). Provenance and modifications are listed in [`assets/CREDITS.md`](assets/CREDITS.md).
+- Optional sounds `hit.mp3`, `enemy_hurt.mp3` and `pickup.mp3` are not bundled. The game logs `Missing sound: ... (using silent fallback)` and keeps going — drop the files in `assets/audio/` to enable those events.
+- `assets/images/fx_explosion.png` and `assets/audio/explosion.mp3` are bundled CC0 assets; both are optional at runtime (generated-sprite and pitched-shot fallbacks). Provenance and modifications are listed in [`assets/CREDITS.md`](assets/CREDITS.md).
 - The world-hash fields changed the UDP wire format. Rebuild the host and every client from the same source; old and new binaries are not compatible. A `MAP HASH MISMATCH` warning means the rebuilt layouts diverged — it is diagnostic, not an automatic repair.
 - See [`CHANGELOG.md`](CHANGELOG.md) for documented changes and [`AGENTS.md`](AGENTS.md) for documentation, build and commit conventions.
 - See [`TODO.md`](TODO.md) for the improvement plan and known future work.

@@ -1,5 +1,5 @@
-#include "settings.h"
-#include "world.h"
+#include "core/settings.h"
+#include "world/world.h"
 
 #include <math.h>
 #include <stdio.h>

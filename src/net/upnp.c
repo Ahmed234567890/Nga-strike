@@ -1,4 +1,4 @@
-#include "upnp.h"
+#include "net/upnp.h"
 #include "raylib.h"
 
 #include <stddef.h> // upnpcommands.h relies on size_t being defined already

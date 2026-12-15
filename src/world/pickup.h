@@ -2,7 +2,7 @@
 #define PICKUP_H
 
 #include "common.h"
-#include "audio.h"
+#include "core/audio.h"
 
 void Pickup_Init(Pickup* pickups, int count, const Vector3* spots, const PickupType* types);
 void Pickup_Update(Pickup* pickups, int count, Player* player, Weapon* weapons, int wc,

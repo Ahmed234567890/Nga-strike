@@ -2,7 +2,7 @@
 #define UI_H
 
 #include "common.h"
-#include "game.h"
+#include "game/game.h"
 
 void UI_DrawHUD(const Player* player, const Weapon* w, const Weapon* weapons,
                 int curWeapon, bool reloading, float reloadT, bool reloadEmpty,

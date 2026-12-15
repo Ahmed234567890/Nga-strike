@@ -1,4 +1,4 @@
-#include "weapon.h"
+#include "player/weapon.h"
 
 void Weapon_Init(Weapon* w, int count) {
     Weapon defs[WEAPON_COUNT] = {

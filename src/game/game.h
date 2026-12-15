@@ -2,13 +2,13 @@
 #define GAME_H
 
 #include "common.h"
-#include "audio.h"
-#include "world.h"
-#include "shadows.h"
-#include "settings.h"
-#include "net.h"
-#include "ragdoll.h"
-#include "physworld.h"
+#include "core/audio.h"
+#include "world/world.h"
+#include "render/shadows.h"
+#include "core/settings.h"
+#include "net/net.h"
+#include "physics/ragdoll.h"
+#include "physics/physworld.h"
 
 typedef struct {
     Player player;

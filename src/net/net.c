@@ -1,5 +1,5 @@
-#include "net.h"
-#include "upnp.h"
+#include "net/net.h"
+#include "net/upnp.h"
 #include "raylib.h"
 #include <arpa/inet.h>
 #include <sys/socket.h>

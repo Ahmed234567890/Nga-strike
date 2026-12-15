@@ -1,4 +1,4 @@
-#include "world.h"
+#include "world/world.h"
 #include <string.h>
 
 // ---- helpers (opaque-first rendering to avoid sort flicker) ----

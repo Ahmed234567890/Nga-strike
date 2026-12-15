@@ -1,7 +1,7 @@
-#include "enemy.h"
-#include "damage_fx.h"
-#include "world.h"
-#include "player.h"
+#include "ai/enemy.h"
+#include "render/damage_fx.h"
+#include "world/world.h"
+#include "player/player.h"
 #include "rlgl.h"
 #include <string.h>
 

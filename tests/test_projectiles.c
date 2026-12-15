@@ -9,7 +9,7 @@
 //   tests/test_projectiles      - stub ragdolls
 //   tests/test_projectiles_mj   - MuJoCo corpses are shootable
 
-#include "../game.c"
+#include "../src/game/game.c"
 
 #include <math.h>
 #include <stdio.h>
