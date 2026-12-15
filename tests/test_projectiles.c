@@ -177,6 +177,17 @@ static void TestCheatState(void) {
     Game_SetCheatFly(&g, true);
     CHECK(!g.cheatFly, "fly refused in a net session");
     g.net.active = false;
+
+    for (int i = 0; i < 3; i++) {
+        g.enemies[i].alive = true;
+        g.enemies[i].health = 100.0f;
+        g.enemies[i].position = (Vector3){ (float)i, 0.9f, 4.0f };
+    }
+    Game_CheatKillAll(&g);
+    for (int i = 0; i < 3; i++)
+        CHECK(!g.enemies[i].alive && g.enemies[i].health <= 0.0f,
+              "kill-all drops enemy %d", i);
+    CHECK(!g.enemies[3].alive, "kill-all leaves empty slots alone");
 }
 
 // Enemy hit resolution is shared by every weapon. One-hit kill must pop a

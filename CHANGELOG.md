@@ -69,8 +69,8 @@ Documentation rules live in [`AGENTS.md`](AGENTS.md).
     session is live.
 - Fixed the pause-menu close log saying `single-player: world paused` when the
   world resumed, and corrected the cheat page fly hint (W/S move, mouse looks).
-- Added `TestCheatState` (heal/reset/fly/net refusal) and `TestOneHitKill`
-  (normal helmet absorption vs one-hit helmet pop + kill) to
+- Added `TestCheatState` (heal/reset/fly/net refusal/kill-all) and
+  `TestOneHitKill` (normal helmet absorption vs one-hit helmet pop + kill) to
   `tests/test_projectiles.c`.
 - Verified: `ninja`, `ninja nga_strike_mj`, `ninja nga_strike_debug`,
   `ninja check`, `ninja check-mj` all build/pass without warnings. Live Xephyr
