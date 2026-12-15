@@ -84,6 +84,7 @@ Documentation rules live in [`AGENTS.md`](AGENTS.md).
   `MULTIPLAYER - LOCKED`, kept the match timer/health advancing while the menu
   was open, and logged no peer timeouts. Xephyr's software GL ran at 2–5 FPS,
   so real-GPU frame rate is still unmeasured (noted in TODO).
+  Commit: `10d89af`.
 
 ## 2026-12-14
 
