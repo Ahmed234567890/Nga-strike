@@ -51,7 +51,7 @@ Documentation rules live in [`AGENTS.md`](AGENTS.md).
   MC rather than the software renderer. XTest key taps shorter than one frame
   were ignored at 1–2 FPS; hold F6/Esc for ~2 s when scripting that display.
   Documentation updates: README rendering/lighting/settings and the TODO
-  performance note. Commit hash recorded in the follow-up docs commit.
+  performance note. Main code commit: `8f1cfc8`.
 
 ## 2026-12-15
 
