@@ -62,6 +62,10 @@ Documentation rules live in [`AGENTS.md`](AGENTS.md).
   reference-vs-reference repeat differed by 17 px >2 / max 33 in the same
   band, so that residue is llvmpipe run-to-run nondeterminism, not culling.
   The earlier yaw-90 canopy delta is gone: tree region max 0 at yaw 90/270.
+  A second cull on/off sweep on `--world random100 --seed 1234` (8 yaw/pitch
+  views, exercising the city block pads and lane/zebra paint) was identical
+  on 6 views; yaw 180/270 differed only in the same horizon band (15-33 px
+  >2, max 35), while repeated cull-on runs differed by 16-27 px there.
 - **Performance (1280x720, Xephyr/llvmpipe, ULTRA, lights on, frozen spawn):**
   single-thread `LP_NUM_THREADS=1` median **1355.3 ms -> 317.9 ms (4.26x,
   ~1 -> ~3 FPS)**; four threads measured **841.4 -> 167.6 ms (5.0x, ~1 -> ~6

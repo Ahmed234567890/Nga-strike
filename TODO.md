@@ -246,9 +246,10 @@
       sun split so the additive halo survives the opaque dome, preserved box
       layout order, and restored the `-X` normal before barrels/FX
 - [x] A/B at four shadow/light settings differs only on 1 px reference edges
-      with zero non-edge pixels >16; cull on/off matches at 11 of 16 yaw/pitch
-      views and the rest differ only in the known llvmpipe horizon
-      nondeterminism (reference-vs-reference shows the same band)
+      with zero non-edge pixels >16; cull on/off matches at 11 of 16 Classic
+      yaw/pitch views and 6 of 8 random100 views, and the rest differ only in
+      the known llvmpipe horizon nondeterminism (repeat runs show the same
+      band)
 - [x] Software baseline improved from ~1 FPS to ~3–6 FPS at 1280×720 ULTRA
       (4.26× stable single-thread, 3.3–5.0× with four threads depending on
       host load)
