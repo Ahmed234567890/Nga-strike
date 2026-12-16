@@ -4,6 +4,55 @@ Newest first. **Every meaningful change or event gets an entry here** — featur
 fixes, bugs found, tests, design decisions, regressions and process changes.
 Documentation rules live in [`AGENTS.md`](AGENTS.md).
 
+## 2026-12-16
+
+### MC-style ray-traced shadows (lighting engine v5)
+
+- **Replaced the v4 rasterized shadow maps with MC's per-pixel ray-traced
+  visibility** (`src/render/shadows.c`, `src/render/shadows.h`). The sun is no
+  longer a PCSS depth map and the 12 map lamps no longer have baked cube
+  atlases: every lit fragment now slab-tests its sun/lamp ray against a small
+  set of world AABBs, using MC's `t0 > 0.05 && t0 < maxT` test. This is the
+  look the user asked for when they pointed at `/home/ahmed/projects/mc`.
+- **Sun**: one ray at LOW, MC's two jittered rays within 46 m at HIGH/ULTRA
+  and one jittered ray farther out. The jitter uses MC's 0.014 tangent offset,
+  and the diffuse term uses `pow(ndl, 0.78)` to soften the terminator like
+  MC. Rays early-out on the first hit; without that, the first 128-box,
+  three-ray version ran slower than 1 frame/s on Xephyr's llvmpipe and looked
+  hung. MC's two-ray scheme is both more faithful and faster.
+- **Lamps**: each light traces one ray, only for receivers inside its radius.
+  Barrel lamps are visible as warm pools again; the barrel that owns a lamp is
+  uploaded sun-only so its lid/body cannot swallow its own pool. All other
+  barrels, enemies, remote players, ragdolls and the local player body are
+  dynamic blockers.
+- **Blockers** live in a 2×128 RGBA32F texture (`min.xyz + flags`,
+  `max.xyz + flags`) read with `texelFetch`; there is no uniform-array
+  component limit and no caster draw pass. `World_GatherShadowBlockers(...)`
+  adds nearby collision boxes plus the presentation-only Classic tree
+  trunks/canopies and antenna beacon, sorted nearest-first. Quality caps keep
+  the nearest 16 (LOW), 64 (HIGH) or 128 (ULTRA) blockers.
+- **Removed dead v4 paths**: `Shadow_BakeLamps`, `Shadow_UpdateLampDyn`,
+  `Shadow_UpdateLight`, the caster-pass begin/end API, `World_DrawCasters`,
+  `World_DrawBoxes`, `Player_DrawShadowBody`, `Net_DrawCasterBoxes`, the lamp
+  cube atlas constants and `PointLight.lampIndex/dynSlot`. The forward lit
+  shader, 24-light budget, fog, tone mapping, GGX/ambient/AO terms and F6
+  semantics (disable shadow rays, keep lighting) are unchanged.
+- **Regression coverage**: `tests/test_world.c` now checks
+  `World_GatherShadowBlockers` (non-empty Classic set, no degenerate boxes,
+  tree canopy present, nearest-first ordering, maxCount and far-camera empty
+  results).
+- **Verification**: `ninja`, `ninja nga_strike_debug`, `ninja nga_strike_mj`,
+  `ninja check` and `ninja check-mj` pass. Xephyr llvmpipe smoke runs at
+  1280×720 showed the barrier/tower/lamp-pool shadows, F6 removing only the
+  rays, single-player `Esc` pause/resume, and a two-instance host/join session
+  (`:105`/`:106`, LOW) with both menus opening/closing and no peer timeouts.
+  ULTRA (2 rays × 128 blockers) runs at ~2 FPS in software GL (502 ms frame).
+  Real-GPU frame cost is still unmeasured; the defaults were chosen to match
+  MC rather than the software renderer. XTest key taps shorter than one frame
+  were ignored at 1–2 FPS; hold F6/Esc for ~2 s when scripting that display.
+  Documentation updates: README rendering/lighting/settings and the TODO
+  performance note. Commit hash recorded in the follow-up docs commit.
+
 ## 2026-12-15
 
 ### Repository reorganized by subsystem

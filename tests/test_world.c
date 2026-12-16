@@ -262,6 +262,50 @@ static void TestClassic(void) {
           "layout hash ignored a moved player spawn");
 }
 
+static float BlockerDistSq(const Box* b, Vector3 p) {
+    float dx = fabsf(p.x - b->center.x) - b->halfExtents.x;
+    float dy = fabsf(p.y - b->center.y) - b->halfExtents.y;
+    float dz = fabsf(p.z - b->center.z) - b->halfExtents.z;
+    if (dx < 0) dx = 0;
+    if (dy < 0) dy = 0;
+    if (dz < 0) dz = 0;
+    return dx*dx + dy*dy + dz*dz;
+}
+
+static void TestShadowBlockers(void) {
+    static WorldMap m;
+    World_Generate(&m, WORLD_CLASSIC, 0);
+    Vector3 cam = { 0.0f, 1.6f, -42.0f };
+
+    Box boxes[128];
+    int n = World_GatherShadowBlockers(&m, cam, 80.0f, boxes, 128);
+    CHECK(n > 40, "classic shadow gather returned only %d boxes", n);
+    CHECK(n <= 128, "shadow gather exceeded maxCount: %d", n);
+
+    int canopies = 0;
+    for (int i = 0; i < n; i++) {
+        CHECK(boxes[i].halfExtents.x > 0.0f && boxes[i].halfExtents.y > 0.0f &&
+              boxes[i].halfExtents.z > 0.0f,
+              "shadow gather returned a degenerate box at %d", i);
+        if (fabsf(boxes[i].center.x + 8.0f) < 0.01f &&
+            fabsf(boxes[i].center.z + 44.0f) < 0.01f &&
+            fabsf(boxes[i].center.y - 3.2f) < 0.01f)
+            canopies++;
+        if (i > 0)
+            CHECK(BlockerDistSq(&boxes[i - 1], cam) <=
+                  BlockerDistSq(&boxes[i], cam) + 1e-4f,
+                  "shadow blockers are not sorted nearest-first at %d", i);
+    }
+    CHECK(canopies == 1, "classic tree canopy missing from shadow blockers");
+
+    int cap = World_GatherShadowBlockers(&m, cam, 80.0f, boxes, 8);
+    CHECK(cap == 8, "shadow gather ignored maxCount: %d", cap);
+
+    int far = World_GatherShadowBlockers(&m, (Vector3){ 1000.0f, 0.0f, 1000.0f },
+                                         10.0f, boxes, 8);
+    CHECK(far == 0, "shadow gather found boxes 1000 m away: %d", far);
+}
+
 static void TestRandomSweep(void) {
     static WorldMap first, second;
     for (int i = 0; i < 120; i++) {
@@ -321,12 +365,13 @@ static void TestFixedHashes(void) {
 int main(void) {
     SetTraceLogLevel(LOG_WARNING);
     TestClassic();
+    TestShadowBlockers();
     TestFixedHashes();
     TestRandomSweep();
     if (failures) {
         fprintf(stderr, "test_world: %d failure(s)\n", failures);
         return 1;
     }
-    printf("test_world: classic, fixed hashes and 120 deterministic city seeds OK\n");
+    printf("test_world: classic, shadow blockers, fixed hashes and 120 deterministic city seeds OK\n");
     return 0;
 }

@@ -14,7 +14,7 @@ Play solo against AI enemies, or jump into a LAN match with up to 4 players — 
 - **Explosive barrels** — shoot them to clear a room. The blast is a layered GTA-style effect: a CC0 fire/smoke flipbook, additive rolling fire and glow, buoyant smoke, a ground dust collar and shockwave ring, tumbling metal debris, ember streaks, a strong flickering blast light, a brief screen flash and a flat soot scorch. They hurt you too.
 - **Pickups** — health and ammo crates that respawn on a timer. Random cities scatter them through sites and around the road network, and generation checks that every one is reachable.
 - **Movement** — sprint, jump, aim-down-sights with per-weapon world FOV and sensitivity, and a spawn shield after respawning. The first-person gun keeps its own fixed FOV, so the ADS world zoom does not balloon the model.
-- **Rendering** — a forward lit lighting engine (off / low / high / ultra) with a PCSS sun shadow volume that follows the player across 256 m maps, baked cube shadows for every barrel lamp, street lamp and accent flood, per-frame actor shadows in every lamp pool, GGX specular, hemisphere ambient, contact AO, height/distance fog and filmic tone mapping. Also particles, tracers, bullet decals, layered barrel explosions and fully modelled first-person viewmodels with articulated hands, slide/bolt/reload/switch animation. The sky sun and its glow track the shadow light, so the visible sun always matches the shadows. Bots outside the view frustum are culled and distant bots use a cheaper model; random-map sun shadows use a lightweight caster pass while Classic keeps the full lit-shadow pass.
+- **Rendering** — a forward lit lighting engine (off / low / high / ultra) with **per-pixel ray-traced shadows**: the sun traces MC-style jittered rays through nearby world AABBs (two within 46 m, one farther out), and every barrel lamp, street lamp and accent flood traces one ray against the same blockers. There are no shadow maps or cube atlases. Collision boxes, Classic tree canopies, barrels, enemies, remote players, ragdolls and the local player body are uploaded each frame; the barrel that owns a lamp is skipped so its own lid cannot swallow the pool. The engine also has GGX specular, hemisphere ambient, contact AO, height/distance fog and filmic tone mapping. Also particles, tracers, bullet decals, layered barrel explosions and fully modelled first-person viewmodels with articulated hands, slide/bolt/reload/switch animation. The sky sun and its glow track the traced sun, so the visible sun always matches the shadows. Bots outside the view frustum are culled and distant bots use a cheaper model.
 - **HUD** — a top-left match strip (kills, score, timer and the live map name), a bottom-left vitals panel with a 16-segment health bar, wound state and spawn-shield countdown, and a bottom-right weapon block with ammo-state slot tabs, a large magazine/reserve readout, magazine bar and staged reload progress. Hitmarkers, headshot banners and directional damage indicators sit on top.
 
 ## Maps
@@ -328,25 +328,32 @@ build self-contained.
 ### Lighting and shadows
 
 - The lighting engine is a forward lit shader with a fixed south-west sun and
-  up to 24 point lights. The sun uses packed-depth PCF/PCSS (low 1024, high
-  2048, ultra 4096) with slope-scaled bias, a soft volume-edge fade and a
-  camera-following shadow volume that covers the whole 100 m or 256 m city.
+  up to 24 point lights. Shadows are **traced per pixel**, not rasterized:
+  there is no sun depth map, no cube atlas and no caster draw pass. The shader
+  slab-tests the visibility ray against the same AABBs the world uses for
+  collision, using MC's `shadowAll` test.
+- The sun traces one ray at **LOW**, MC's two jittered rays within 46 m at
+  **HIGH/ULTRA**, and one jittered ray farther out. The tiny tangent jitter
+  softens silhouette edges the way MC's shade pass does; the diffuse term uses
+  `pow(ndl, 0.78)` for a softer terminator. **ULTRA** keeps all nearby blockers
+  (up to 128), **HIGH** the nearest 64 and **LOW** the nearest 16.
 - Every map light casts shadows: barrel lamps (warm orange), street lamps
-  (cool white) and accent floods (cyan/violet). Their six cube faces are baked
-  once into a 3×24 tile atlas when the map loads, so a street lamp keeps its
-  slot even when a nearby barrel is destroyed or respawns.
-- Actors cast per-frame shadows in every lamp pool through a second 3×24
-  atlas (player, enemies, remote players and loose barrels). The lamp that
-  owns a barrel skips that barrel, so a lamp never shadows itself.
+  (cool white) and accent floods (cyan/violet). Each lamp traces one ray, and
+  only for receivers inside its radius. The barrel that owns a lamp is
+  uploaded as a sun-only blocker, so the lamp never shadows its own pool.
+- Blockers are refreshed every frame: nearby collision boxes, Classic tree
+  trunks/canopies and the antenna beacon, plus barrels, enemies, remote
+  players, ragdolls and the local player body. Moving actors therefore cast
+  both sun shadows and lamp-pool shadows.
 - Lighting also includes GGX specular highlights, hemisphere sky/ground
   ambient, a cheap contact-AO term, height/distance fog and filmic tone
   mapping with a warm key/cool fill balance. The blocky art style is
   unchanged: geometry is still flat-coloured boxes.
-- `F6` (and the **Shadows: off** setting) removes shadow sampling only. Sun,
-  ambient and lamp lighting stay on, so turning shadows off does not flatten
-  the world to unlit vertex colours.
+- `F6` (and the **Shadows: off** setting) removes the visibility rays only.
+  Sun, ambient and lamp lighting stay on, so turning shadows off does not
+  flatten the world to unlit vertex colours.
 - The sky dome, sun disc and glow are placed along the same `sunDir` used by
-  the shadow light, so the visible sun always matches the shadows.
+  the visibility rays, so the visible sun always matches the shadows.
 
 ### Cheats
 
@@ -376,7 +383,7 @@ Settings are stored in `nga.cfg` next to the game and saved whenever you change 
 | Resolution | 1280×720, 1600×900, 1920×1080, 2560×1440 |
 | Fullscreen | on / off |
 | VSYNC | on / off (uncapped when off) |
-| Shadows | off / low / high / ultra |
+| Shadows | off / low (1 ray, 16 blockers) / high (2 rays, 64) / ultra (2 rays, 128) |
 | Field of View | 50–110 (world FOV; the viewmodel keeps a fixed 62°) |
 | Sensitivity | 0.0005–0.02 |
 | Volume | 0–1 |
@@ -410,13 +417,13 @@ repository root.
 | `src/player/` | Player movement/collision/respawn and weapon handling |
 | `src/net/` | LAN multiplayer (UDP, host-authoritative) and UPnP port mapping |
 | `src/physics/` | MuJoCo character model and cosmetic ragdolls (stubs in the default build) |
-| `src/render/` | Shadow maps/lit shaders, particles, explosion FX, damage numbers/indicators |
+| `src/render/` | Ray-traced shadow/lit shaders, particles, explosion FX, damage numbers/indicators |
 | `src/ui/` | HUD, pause/settings menu, multiplayer overlay |
 | `src/core/` | Persistent settings (`nga.cfg`) and sound loading/playback |
 | `assets/audio/` | Sound files, including the bundled CC0 explosion |
 | `assets/images/` | Explosion flipbook atlas |
 | `assets/CREDITS.md` | CC0 provenance for bundled assets |
-| `docs/` | Reference material: raylib cheatsheet and shadow-map screenshot |
+| `docs/` | Reference material: raylib cheatsheet and lighting screenshot |
 | `tools/fetch_mujoco.sh` | Pinned MuJoCo download for the optional physics build |
 | `tests/` | In-repo regression tests (`ninja check` / `ninja check-mj`) |
 

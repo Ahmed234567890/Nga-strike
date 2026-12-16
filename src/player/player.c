@@ -33,29 +33,6 @@ bool Player_TakeDamage(Player* p, float dmg) {
     return true;
 }
 
-void Player_DrawShadowBody(const Player* p, float yaw, float pitch) {
-    rlPushMatrix();
-    rlTranslatef(p->position.x, p->position.y, p->position.z);
-    rlRotatef(yaw * RAD2DEG, 0, 1, 0);
-    // slight torso lean matching view pitch (clamped, keeps the silhouette
-    // plausible without throwing the shadow off the feet)
-    float lean = ClampF(-pitch * RAD2DEG * 0.22f, -14.0f, 14.0f);
-    rlRotatef(lean, 1, 0, 0);
-    // legs
-    DrawCubeV((Vector3){ -0.15f, 0.42f, 0 }, (Vector3){ 0.21f, 0.84f, 0.23f }, WHITE);
-    DrawCubeV((Vector3){  0.15f, 0.42f, 0 }, (Vector3){ 0.21f, 0.84f, 0.23f }, WHITE);
-    // torso
-    DrawCubeV((Vector3){ 0, 1.24f, 0 }, (Vector3){ 0.55f, 0.74f, 0.34f }, WHITE);
-    // head
-    DrawCubeV((Vector3){ 0, 1.78f, 0 }, (Vector3){ 0.30f, 0.30f, 0.28f }, WHITE);
-    // arms reaching forward onto the rifle
-    DrawCubeV((Vector3){ -0.29f, 1.30f, 0.12f }, (Vector3){ 0.16f, 0.16f, 0.40f }, WHITE);
-    DrawCubeV((Vector3){  0.29f, 1.30f, 0.12f }, (Vector3){ 0.16f, 0.16f, 0.40f }, WHITE);
-    // rifle held high across the silhouette
-    DrawCubeV((Vector3){ -0.02f, 1.36f, 0.62f }, (Vector3){ 0.13f, 0.13f, 1.05f }, WHITE);
-    rlPopMatrix();
-}
-
 void Player_Update(Player* p, const Box* boxes, int boxCount, float mapLimit, float yaw,
                    float dt, bool ads, bool sprintWant, bool inputEnabled,
                    Vector2* bobOut, bool* movingOut, float* bobTime, float* speedOut,

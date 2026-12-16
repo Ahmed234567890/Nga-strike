@@ -102,15 +102,15 @@ int World_NavPath(const WorldMap* map, Vector3 from, Vector3 to,
 
 // Lit group: ground, props, boxes and generated scenery.
 void World_DrawLit(const WorldMap* map, float time, Vector3 camPos);
-// Collision boxes only (used by the one-time lamp shadow bake).
-void World_DrawBoxes(const WorldMap* map);
-// Raw collision geometry for the per-frame sun shadow pass. Random maps have
-// no useful shadow casters in their decorative ground, so this skips the
-// sidewalk pads, grass and rock detail while keeping every wall/prop shadow.
-void World_DrawCasters(const WorldMap* map);
 // Unlit lines: drawn with the default shader.
 void World_DrawGrid(const WorldMap* map);
 void World_DrawSky(float time, Vector3 camPos, float limit, Vector3 sunDir);
+
+// Shadow blockers: collision boxes near camPos plus the classic trees and
+// tower beacon that are presentation-only. Results are sorted nearest-first
+// and capped at maxCount so the ray-traced shader gets the most useful boxes.
+int World_GatherShadowBlockers(const WorldMap* map, Vector3 camPos, float radius,
+                               Box* out, int maxCount);
 
 // Collision helpers
 bool World_MoveCollides(Vector3 pos, Vector3 half, const Box* boxes, int count);

@@ -203,9 +203,6 @@ void Net_RequestPickup(NetState* n, int idx);
 void Net_NoteLocalPickup(NetState* n, int idx);
 void Net_SendKill(NetState* n, int killerId, int kind, bool head);
 
-// 3D rendering of remote players (call inside the 3D pass / caster passes)
 void Net_DrawBodies(const NetState* n, float time, bool lit);
-// caster-pass silhouettes for the dynamic lamp atlas (boxes only, cheap)
-void Net_DrawCasterBoxes(const NetState* n);
 
 #endif

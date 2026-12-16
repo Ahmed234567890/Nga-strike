@@ -204,6 +204,33 @@
 - [x] Verified both builds launch; `nga_strike_mj` logs the live model with 92
       Classic boxes and runs without physics errors
 
+## Ray-traced Shadows v5 ✅ DONE (2026-12-16)
+- [x] Replaced the v4 PCSS sun map and 12 baked lamp cube atlases with MC's
+      per-pixel AABB visibility test: 2×128 RGBA32F blocker texture, sun rays
+      with MC's 0.014 tangent jitter, one lamp ray per light, early-out on the
+      first hit
+- [x] `World_GatherShadowBlockers` emits nearby collision boxes plus Classic
+      tree trunks/canopies and the antenna beacon, sorted nearest-first;
+      dynamic blockers cover barrels, enemies, remote players, ragdolls and
+      the local body
+- [x] Quality caps: LOW 1 ray/16 blockers, HIGH 2 rays/64, ULTRA 2 rays/128;
+      lamp owners are sun-only so a barrel cannot shadow its own lamp pool
+- [x] Removed the caster-pass/bake APIs and dead helpers (`World_DrawCasters`,
+      `World_DrawBoxes`, `Player_DrawShadowBody`, `Net_DrawCasterBoxes`) and
+      added `TestShadowBlockers` coverage in `tests/test_world.c`
+- [x] Verified `ninja`, `ninja nga_strike_debug`, `ninja nga_strike_mj`,
+      `ninja check`, `ninja check-mj`; Xephyr screenshots show sun shadows,
+      lamp pools and F6 shadows-off while lighting stays on
+- [ ] Measure the real-GPU cost of ULTRA. Xephyr llvmpipe (no GPU) runs
+      1280×720 ULTRA at ~2 FPS / 502 ms, so the software number is not a
+      target; if a low-end GPU struggles, add a spatial index or lower the
+      default blocker cap
+- [ ] Lamp rays still share the camera's global blocker list. A per-lamp
+      nearby set would cut shader work on large maps but needs a second
+      blocker layout
+- [ ] Dynamic shadows use one AABB per actor (ragdolls use the pelvis box
+      only); full pose-fitted blockers are deferred
+
 ## Lighting & Shadow Pass ✅ DONE
 - [x] Shadow volume follows the player across the whole playable map
       (`Shadow_SetWorldLimit`): 46 m half-extent on Classic/100, 58 m on 256;
@@ -281,7 +308,9 @@
       authoritative; remote clients only see the shot event/muzzle flash)
 - [ ] Optional bullet penetration/ricochet and impact-normal effects
 
-## Lighting Engine v4 & Cheat Menu ✅ DONE
+## Lighting Engine v4 & Cheat Menu ✅ DONE (superseded by v5)
+- Historical note: the PCSS sun map and lamp cube atlases below were replaced
+  by the ray-traced v5 pass in December 2026. The cheat menu remains current.
 - [x] Rewrote `shadows.c`/`shadows.h` into a forward lit engine with a PCSS
       sun pass and up to 24 point lights; all 12 map lights (barrel lamps,
       street lamps, accent floods) get baked cube shadows in a 3×24 atlas plus

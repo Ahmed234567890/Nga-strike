@@ -1,6 +1,15 @@
 #include "world/world.h"
 #include <string.h>
 
+// Fixed classic-scenery trees. They live outside the collision box list (the
+// player walks through the leaves), but both the renderer and the ray-traced
+// shadow blocker gather need the same positions.
+static const Vector3 kClassicTrees[10] = {
+    { -44, 0, -8 }, { -44, 0, 8 }, { 44, 0, 6 }, { 44, 0, -8 },
+    { -8, 0, -44 }, { 10, 0, -44 }, { -12, 0, 44 }, { 8, 0, 44 },
+    { -44, 0, -34 }, { 44, 0, 36 },
+};
+
 // ---- helpers (opaque-first rendering to avoid sort flicker) ----
 static Color MixCol(Color a, Color b, float t) {
     if (t < 0) t = 0;
@@ -1875,6 +1884,94 @@ void World_Generate(WorldMap* map, WorldMode mode, uint32_t seed) {
              (unsigned long long)World_LayoutHash(map));
 }
 
+// Closest-distance from a point to an AABB (0 when inside).
+static float ShadowBoxDistSq(const Box* b, Vector3 p) {
+    float dx = fabsf(p.x - b->center.x) - b->halfExtents.x;
+    float dy = fabsf(p.y - b->center.y) - b->halfExtents.y;
+    float dz = fabsf(p.z - b->center.z) - b->halfExtents.z;
+    if (dx < 0) dx = 0;
+    if (dy < 0) dy = 0;
+    if (dz < 0) dz = 0;
+    return dx*dx + dy*dy + dz*dz;
+}
+
+typedef struct {
+    Box box;
+    float d2;
+} ShadowCand;
+
+static void ShadowCand_Insert(ShadowCand* cand, int* n, int cap, Box box, float d2) {
+    if (*n < cap) {
+        int i = (*n)++;
+        while (i > 0 && cand[i-1].d2 > d2) {
+            cand[i] = cand[i-1];
+            i--;
+        }
+        cand[i].box = box;
+        cand[i].d2 = d2;
+        return;
+    }
+    if (d2 >= cand[cap-1].d2) return;
+    int i = cap - 1;
+    while (i > 0 && cand[i-1].d2 > d2) {
+        cand[i] = cand[i-1];
+        i--;
+    }
+    cand[i].box = box;
+    cand[i].d2 = d2;
+}
+
+int World_GatherShadowBlockers(const WorldMap* map, Vector3 camPos, float radius,
+                               Box* out, int maxCount) {
+    enum { SHADOW_CAND_MAX = 256 };
+    if (!map || !out || maxCount <= 0) return 0;
+    if (maxCount > SHADOW_CAND_MAX) maxCount = SHADOW_CAND_MAX;
+    if (radius < 1.0f) radius = 1.0f;
+    float radius2 = radius*radius;
+    ShadowCand cand[SHADOW_CAND_MAX];
+    int n = 0;
+
+    for (int i = 0; i < map->boxCount; i++) {
+        Box b = map->boxes[i];
+        // Fully underground/zero-size boxes can never occlude a ray.
+        if (b.halfExtents.x <= 0.001f || b.halfExtents.y <= 0.001f ||
+            b.halfExtents.z <= 0.001f) continue;
+        float d2 = ShadowBoxDistSq(&b, camPos);
+        if (d2 <= radius2) ShadowCand_Insert(cand, &n, maxCount, b, d2);
+    }
+
+    if (map->mode == WORLD_CLASSIC) {
+        // Trees are presentation-only (no collision), so add a trunk and a
+        // canopy AABB per tree. Canopy tops are ~4.7 m; use the widest sphere
+        // footprint so their shadows match the canopies World_DrawLit draws.
+        for (int i = 0; i < 10; i++) {
+            Vector3 t = kClassicTrees[i];
+            Box trunk = {
+                { t.x, 1.05f, t.z }, { 0.30f, 1.05f, 0.30f },
+                (Color){ 92, 62, 40, 255 }
+            };
+            Box canopy = {
+                { t.x, 3.20f, t.z }, { 1.70f, 1.60f, 1.70f },
+                (Color){ 54, 112, 54, 255 }
+            };
+            float dt = ShadowBoxDistSq(&trunk, camPos);
+            if (dt <= radius2) ShadowCand_Insert(cand, &n, maxCount, trunk, dt);
+            float dc = ShadowBoxDistSq(&canopy, camPos);
+            if (dc <= radius2) ShadowCand_Insert(cand, &n, maxCount, canopy, dc);
+        }
+        // Antenna beacon above the collision mast.
+        Box beacon = {
+            { 0.0f, 11.10f, 0.0f }, { 0.28f, 0.35f, 0.28f },
+            (Color){ 255, 86, 62, 255 }
+        };
+        float db = ShadowBoxDistSq(&beacon, camPos);
+        if (db <= radius2) ShadowCand_Insert(cand, &n, maxCount, beacon, db);
+    }
+
+    for (int i = 0; i < n; i++) out[i] = cand[i].box;
+    return n;
+}
+
 bool World_MoveCollides(Vector3 pos, Vector3 half, const Box* boxes, int count) {
     for (int i = 0; i < count; i++) {
         if (AABBvsAABB(pos, half, boxes[i].center, boxes[i].halfExtents)) return true;
@@ -2330,17 +2427,8 @@ static void DrawClassicProps(const WorldMap* map, float time, Vector3 camPos) {
         DrawSphereEx(bulb, 0.14f, 10, 8, (Color){ 255, 250, 220, 255 });
     }
 
-    static Vector3 trees[10];
-    static bool tinit = false;
-    if (!tinit) {
-        tinit = true;
-        Vector3 seed[10] = { { -44, 0, -8 }, { -44, 0, 8 }, { 44, 0, 6 }, { 44, 0, -8 },
-                             { -8, 0, -44 }, { 10, 0, -44 }, { -12, 0, 44 }, { 8, 0, 44 },
-                             { -44, 0, -34 }, { 44, 0, 36 } };
-        for (int i = 0; i < 10; i++) trees[i] = seed[i];
-    }
     for (int i = 0; i < 10; i++) {
-        Vector3 t = trees[i];
+        Vector3 t = kClassicTrees[i];
         float sway = sinf(time * 1.1f + (float)i * 1.3f) * 0.07f;
         DrawCylinderEx((Vector3){ t.x, 0, t.z }, (Vector3){ t.x, 0.14f, t.z }, 0.62f, 0.68f, 8, (Color){ 60, 50, 40, 255 });
         DrawCylinderEx((Vector3){ t.x, 0.1f, t.z }, (Vector3){ t.x, 2.1f, t.z }, 0.20f, 0.30f, 7, (Color){ 92, 62, 40, 255 });
@@ -2590,20 +2678,6 @@ void World_DrawLit(const WorldMap* map, float time, Vector3 camPos) {
         DrawRandomProps(map, time, camPos);
     }
     for (int i = 0; i < map->boxCount; i++) DrawBoxEnhanced(map->boxes[i], camPos);
-}
-
-void World_DrawBoxes(const WorldMap* map) {
-    if (!map) return;
-    for (int i = 0; i < map->boxCount; i++) DrawBoxEnhanced(map->boxes[i], (Vector3){ 0 });
-}
-
-void World_DrawCasters(const WorldMap* map) {
-    if (!map) return;
-    for (int i = 0; i < map->boxCount; i++) {
-        const Box* b = &map->boxes[i];
-        DrawCube(b->center, b->halfExtents.x * 2.0f, b->halfExtents.y * 2.0f,
-                 b->halfExtents.z * 2.0f, b->color);
-    }
 }
 
 // Grid lines carry no reliable normals: keep them on the default shader.

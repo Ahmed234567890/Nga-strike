@@ -12,7 +12,7 @@ void Settings_Default(Settings* s) {
     s->resIndex = 0;
     s->fullscreen = false;
     s->vsync = false;       // uncapped by default (same as before)
-    s->shadowQuality = 3;   // ULTRA (4096 PCSS + lamp shadows) - "max" default
+    s->shadowQuality = 3;   // ULTRA (2-ray sun + all nearby blockers)
     s->fov = 70;
     s->sens = MOUSE_SENS;
     s->volume = 1.0f;

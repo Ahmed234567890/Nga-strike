@@ -1348,18 +1348,7 @@ void Net_DrawBodies(const NetState* n, float time, bool lit) {
     for (int i = 0; i < NET_MAX_PLAYERS; i++) {
         const NetPeer* p = &n->peers[i];
         if (!p->used || p->id == n->myId) continue;
-        if (!lit && !(p->flags & NETF_ALIVE)) continue; // casters: living only
+        if (!lit && !(p->flags & NETF_ALIVE)) continue;
         net_draw_body_lit(p, time);
-    }
-}
-
-void Net_DrawCasterBoxes(const NetState* n) {
-    if (!n->active) return;
-    for (int i = 0; i < NET_MAX_PLAYERS; i++) {
-        const NetPeer* p = &n->peers[i];
-        if (!p->used || p->id == n->myId) continue;
-        if (!(p->flags & NETF_ALIVE)) continue;
-        DrawCubeV((Vector3){ p->pos.x, p->pos.y + 0.85f, p->pos.z },
-                  (Vector3){ 0.68f, 1.70f, 0.55f }, WHITE);
     }
 }

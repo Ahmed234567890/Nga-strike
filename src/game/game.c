@@ -57,7 +57,7 @@ static void Barrels_Init(Barrel* b, const Vector3* spots, int n) {
     }
 }
 
-static void Game_BakeLampShadows(Game* g);
+static void Game_PrepareLighting(Game* g);
 
 static void Game_ResetRoundState(Game* g, int spawnIndex);
 
@@ -153,7 +153,7 @@ void Game_Init(Game* g, const Settings* initialSettings) {
     Net_SetWorld(&g->net, (uint8_t)g->world.mode, g->world.seed, g->worldEpoch,
                  World_LayoutHash(&g->world));
     Game_LoadWorldEntities(g);
-    Game_BakeLampShadows(g);
+    Game_PrepareLighting(g);
 
     if (g->net.mode == NET_CLIENT) {
         // world state (enemies/barrels/pickups) comes from the host snapshots
@@ -238,7 +238,7 @@ void Game_NewMap(Game* g, WorldMode mode, uint32_t seed) {
     uint64_t hash = World_LayoutHash(&g->world);
     Net_SetWorld(&g->net, (uint8_t)mode, g->world.seed, g->worldEpoch, hash);
     Game_LoadWorldEntities(g);
-    Game_BakeLampShadows(g);
+    Game_PrepareLighting(g);
     Game_ResetRoundState(g, 0);
     TraceLog(LOG_INFO, "NEW MAP: mode=%d seed=%u epoch=%u (%d boxes, %d loot) hash=%016llx",
              (int)mode, g->world.seed, g->worldEpoch, g->world.boxCount,
@@ -270,7 +270,7 @@ void Game_ApplyRemoteWorld(Game* g, int mode, uint32_t seed, uint32_t epoch,
         Net_Feed(&g->net, "MAP HASH MISMATCH");
     }
     Game_LoadWorldEntities(g);
-    Game_BakeLampShadows(g);
+    Game_PrepareLighting(g);
     Game_ResetRoundState(g, Game_LocalSpawnIndex(g));
     TraceLog(LOG_INFO, "REMOTE MAP: mode=%d seed=%u epoch=%u (%d boxes, %d loot) hash=%016llx",
              mode, seed, epoch, g->world.boxCount, g->world.pickupCount,
@@ -1549,24 +1549,130 @@ static void DrawBarrels(const Barrel* barrels, int n, float time, bool fakeBlobs
     }
 }
 
-// Casters for the static lamp atlas: world geometry only. Barrels/actors
-// are skipped so a lamp never shades itself through its own fixture/body
-// (a lamp sitting inside a barrel lid would black out its whole pool).
-static void CastLampCasters(void* user) {
-    Game* g = (Game*)user;
-    World_DrawBoxes(&g->world);
+// Per-frame retrace set. Static collision boxes and classic scenery are
+// gathered by world.c; barrels, enemies, remote players, ragdolls and the
+// local body are appended as moving blockers. The final list is sorted
+// nearest-first so the quality caps always keep the boxes most likely to
+// shadow what the camera can see. A barrel that owns a map light is sun-only:
+// the lamp sits in its lid, so letting that body occlude the lamp would
+// swallow the whole pool (the old cube bake excluded it too).
+static float BlockerDistSq(const Box* b, Vector3 p) {
+    float dx = fabsf(p.x - b->center.x) - b->halfExtents.x;
+    float dy = fabsf(p.y - b->center.y) - b->halfExtents.y;
+    float dz = fabsf(p.z - b->center.z) - b->halfExtents.z;
+    if (dx < 0) dx = 0;
+    if (dy < 0) dy = 0;
+    if (dz < 0) dz = 0;
+    return dx*dx + dy*dy + dz*dz;
 }
 
-static void Game_BakeLampShadows(Game* g) {
+static void SortBlockersNear(ShadowBlocker* b, int n, Vector3 p) {
+    for (int i = 1; i < n; i++) {
+        ShadowBlocker key = b[i];
+        float kd = BlockerDistSq(&key.box, p);
+        int j = i - 1;
+        while (j >= 0 && BlockerDistSq(&b[j].box, p) > kd) {
+            b[j + 1] = b[j];
+            j--;
+        }
+        b[j + 1] = key;
+    }
+}
+
+static void GatherShadowBlockers(Game* g, ShadowBlocker* out, int* outCount) {
+    int n = 0;
+    int staticCap = SHADOW_MAX_BLOCKERS - 24; // leave room for moving actors
+    if (staticCap < 0) staticCap = 0;
+    Box boxes[SHADOW_MAX_BLOCKERS];
+    float radius = (g->world.limit > 80.0f) ? 96.0f : 80.0f;
+    int sn = World_GatherShadowBlockers(&g->world, g->camera.position, radius,
+                                        boxes, staticCap);
+    for (int i = 0; i < sn && n < SHADOW_MAX_BLOCKERS; i++) {
+        out[n].box = boxes[i];
+        out[n].flags = SHADOW_BLOCKER_SUN | SHADOW_BLOCKER_LAMP;
+        n++;
+    }
+
+    // Local body: first-person players still cast a sun/lamp shadow. The
+    // camera is inside this AABB, so rays that start inside it are ignored by
+    // the slab test (t0 <= 0) and only the surrounding ground is shadowed.
+    if (g->player.health > 0.0f) {
+        ShadowBlocker sb;
+        sb.box.center = (Vector3){ g->player.position.x,
+                                   g->player.position.y + 0.95f,
+                                   g->player.position.z };
+        sb.box.halfExtents = (Vector3){ 0.36f, 0.95f, 0.36f };
+        sb.box.color = (Color){ 0, 0, 0, 255 };
+        sb.flags = SHADOW_BLOCKER_SUN | SHADOW_BLOCKER_LAMP;
+        out[n++] = sb;
+    }
+
+    for (int i = 0; i < MAX_BARRELS && n < SHADOW_MAX_BLOCKERS; i++) {
+        const Barrel* b = &g->barrels[i];
+        if (!b->alive) continue;
+        ShadowBlocker sb;
+        sb.box.center = (Vector3){ b->position.x, 0.78f, b->position.z };
+        sb.box.halfExtents = (Vector3){ 0.68f, 0.78f, 0.68f };
+        sb.box.color = (Color){ 0, 0, 0, 255 };
+        sb.flags = SHADOW_BLOCKER_SUN;
+        if (!g->set.pointLights || i >= g->lampCount)
+            sb.flags |= SHADOW_BLOCKER_LAMP;
+        out[n++] = sb;
+    }
+
+    for (int i = 0; i < MAX_ENEMIES && n < SHADOW_MAX_BLOCKERS; i++) {
+        const Enemy* e = &g->enemies[i];
+        if (!e->alive) continue;
+        ShadowBlocker sb;
+        sb.box.center = (Vector3){ e->position.x, e->position.y + 0.05f, e->position.z };
+        sb.box.halfExtents = (Vector3){ 0.50f, 0.95f, 0.50f };
+        sb.box.color = (Color){ 0, 0, 0, 255 };
+        sb.flags = SHADOW_BLOCKER_SUN | SHADOW_BLOCKER_LAMP;
+        out[n++] = sb;
+    }
+
+    if (g->net.active) {
+        for (int i = 0; i < NET_MAX_PLAYERS && n < SHADOW_MAX_BLOCKERS; i++) {
+            const NetPeer* p = &g->net.peers[i];
+            if (!p->used || p->id == g->net.myId) continue;
+            if (!(p->flags & NETF_ALIVE)) continue;
+            ShadowBlocker sb;
+            sb.box.center = (Vector3){ p->pos.x, p->pos.y + 0.95f, p->pos.z };
+            sb.box.halfExtents = (Vector3){ 0.42f, 0.95f, 0.42f };
+            sb.box.color = (Color){ 0, 0, 0, 255 };
+            sb.flags = SHADOW_BLOCKER_SUN | SHADOW_BLOCKER_LAMP;
+            out[n++] = sb;
+        }
+    }
+
+    if (g->ragdolls) {
+        for (int i = 0; i < RAGDOLL_MAX_SLOTS && n < SHADOW_MAX_BLOCKERS; i++) {
+            Vector3 pelvis;
+            if (!Ragdoll_DebugPelvis(g->ragdolls, i, &pelvis)) continue;
+            if (Vector3DistanceSqr(pelvis, g->camera.position) > 96.0f*96.0f) continue;
+            ShadowBlocker sb;
+            sb.box.center = pelvis;
+            sb.box.halfExtents = (Vector3){ 0.55f, 0.40f, 0.80f };
+            sb.box.color = (Color){ 0, 0, 0, 255 };
+            sb.flags = SHADOW_BLOCKER_SUN | SHADOW_BLOCKER_LAMP;
+            out[n++] = sb;
+        }
+    }
+
+    // Nearest-first: the LOW/HIGH caps keep the closest boxes instead of
+    // whatever order the world happened to store.
+    SortBlockersNear(out, n, g->camera.position);
+    *outCount = n;
+}
+
+static void Game_PrepareLighting(Game* g) {
     if (!g->shadow.available) return;
     // Stable slots: barrel i is ALWAYS lamp i, street lamps start at
-    // MAX_BARRELS and accents after them. The old "only living barrels" list
-    // shifted every later lamp index when a barrel died, so remaining lights
-    // sampled the wrong cube map. Reserving layout slots up front keeps the
-    // light index, baked atlas row and dynamic atlas row locked together for
-    // the lifetime of the map, independent of barrel state.
+    // MAX_BARRELS and accents after them. The ray-traced shader only needs the
+    // positions, but keeping the layout fixed keeps light colours attached to
+    // the same fixture when a barrel dies and respawns.
     int n = 0;
-    for (int i = 0; i < MAX_BARRELS && n < SHADOW_MAX_BAKED_LAMPS; i++) {
+    for (int i = 0; i < MAX_BARRELS && n < SHADOW_MAX_MAP_LIGHTS; i++) {
         if (i < g->world.barrelCount) {
             Vector3 bp = g->world.barrelSpots[i];
             g->lampPos[n++] = (Vector3){ bp.x, 1.5f, bp.z };
@@ -1575,14 +1681,14 @@ static void Game_BakeLampShadows(Game* g) {
         }
     }
     // Reserve every layout slot, including the ones a small random map leaves
-    // empty, so accent floods never slide down into a street-lamp atlas row.
-    for (int i = 0; i < WORLD_MAX_STREET_LAMPS && n < SHADOW_MAX_BAKED_LAMPS; i++) {
+    // empty, so accent floods never slide down into a street-lamp slot.
+    for (int i = 0; i < WORLD_MAX_STREET_LAMPS && n < SHADOW_MAX_MAP_LIGHTS; i++) {
         if (i < g->world.streetLampCount)
             g->lampPos[n++] = g->world.streetLamps[i];
         else
             g->lampPos[n++] = (Vector3){ 0.0f, -1000.0f, 0.0f };
     }
-    for (int i = 0; i < WORLD_MAX_ACCENT_LAMPS && n < SHADOW_MAX_BAKED_LAMPS; i++) {
+    for (int i = 0; i < WORLD_MAX_ACCENT_LAMPS && n < SHADOW_MAX_MAP_LIGHTS; i++) {
         if (i < g->world.accentLampCount)
             g->lampPos[n++] = g->world.accentLamps[i];
         else
@@ -1590,7 +1696,6 @@ static void Game_BakeLampShadows(Game* g) {
     }
     g->lampCount = n;
     Shadow_SetWorldLimit(&g->shadow, g->world.limit);
-    Shadow_BakeLamps(&g->shadow, g->lampPos, n, CastLampCasters, g);
     // Match the atmosphere to the arena size. The classic 42/65 fog would
     // erase a 256x256 map; the big arena gets a much longer falloff.
     Shadow_SetFog(&g->shadow, g->world.limit > 80.0f ? 105.0f : 42.0f,
@@ -1598,55 +1703,18 @@ static void Game_BakeLampShadows(Game* g) {
                   g->world.limit > 80.0f ? 0.62f : 0.78f);
 }
 
-// Dynamic casters for the per-frame lamp atlas: moving bodies and loose
-// barrels, drawn as cheap box silhouettes -- each face is 128px, so boxes read
-// the same as the full models there while costing ~10x fewer draw calls. The
-// static world is already in the baked atlas. A barrel containing the current
-// lamp is skipped so a lamp can never shade its own fixture/pool; every other
-// barrel still casts a real shadow into the pool.
-static void CastLampDynActors(void* user, int lampIndex, Vector3 lightPos) {
-    Game* g = (Game*)user;
-    float range = g->shadow.lampFar + 2.0f;
-    float range2 = range*range;
-    Vector3 pp = g->player.position;
-    Vector3 pc = { pp.x, pp.y + 1.0f, pp.z };
-    if (Vector3DistanceSqr(pc, lightPos) < range2) {
-        DrawCubeV((Vector3){ pp.x, pp.y + 0.50f, pp.z }, (Vector3){ 0.58f, 1.00f, 0.44f }, WHITE);
-        DrawCubeV((Vector3){ pp.x, pp.y + 1.45f, pp.z }, (Vector3){ 0.72f, 0.92f, 0.52f }, WHITE);
-        DrawCubeV((Vector3){ pp.x, pp.y + 2.06f, pp.z }, (Vector3){ 0.32f, 0.32f, 0.32f }, WHITE);
-    }
-    for (int i = 0; i < MAX_ENEMIES; i++) {
-        Enemy* e = &g->enemies[i];
-        if (!e->alive) continue;
-        if (Vector3DistanceSqr(e->position, lightPos) >= range2) continue;
-        DrawCubeV((Vector3){ e->position.x, e->position.y + 0.85f, e->position.z },
-                  (Vector3){ 0.68f, 1.70f, 0.55f }, WHITE);
-    }
-    for (int i = 0; i < MAX_BARRELS; i++) {
-        const Barrel* b = &g->barrels[i];
-        if (!b->alive) continue;
-        if (lampIndex >= 0 && lampIndex < MAX_BARRELS && lampIndex == i) continue;
-        Vector3 bp = { b->position.x, 0.72f, b->position.z };
-        if (Vector3DistanceSqr(bp, lightPos) >= range2) continue;
-        DrawCubeV(bp, (Vector3){ b->radius*2.0f, 1.30f, b->radius*2.0f }, WHITE);
-    }
-    Net_DrawCasterBoxes(&g->net); // remote players
-}
-
 // Collect every map light plus the handful of transient lights (muzzle
-// flashes, barrel blasts, enemy muzzle flashes). There is no nearest-N
-// culling: all barrels, street lamps and accent floods are uploaded every
-// frame, each with its own static + dynamic cube shadow. The shader skips a
-// light's shadow taps when the receiver is outside its radius, so distant map
-// lights cost a cheap distance check rather than a cube lookup.
+// flashes, barrel blasts, enemy muzzle flashes). The ray-traced shader tests
+// each lamp only when the receiver is inside its radius, so distant map
+// lights cost a distance check rather than a visibility ray.
 static void GatherLights(Game* g, PointLight* out, int* count) {
     *count = 0;
     if (!g->set.pointLights) return;
     int n = 0;
     Vector3 camPos = g->camera.position;
 
-    // Map lights first. Their lampIndex is the stable bake slot, so a dead or
-    // respawning barrel can never shift a street lamp onto another cube map.
+    // Map lights first. The lamp slot stays stable, so a dead or respawning
+    // barrel can never shift a street lamp onto a different fixture.
     for (int i = 0; i < MAX_BARRELS && n < SHADOW_MAX_LIGHTS; i++) {
         const Barrel* b = &g->barrels[i];
         if (!b->alive || i >= g->lampCount) continue;
@@ -1656,8 +1724,6 @@ static void GatherLights(Game* g, PointLight* out, int* count) {
                 ? (Vector3){ 2.10f, 0.55f, 0.22f }
                 : (Vector3){ 2.35f, 1.30f, 0.48f };
         l.radius = 4.8f;
-        l.lampIndex = i;
-        l.dynSlot = -1;
         out[n++] = l;
     }
     int streetBase = MAX_BARRELS;
@@ -1667,8 +1733,6 @@ static void GatherLights(Game* g, PointLight* out, int* count) {
         l.pos = (li < g->lampCount) ? g->lampPos[li] : g->world.streetLamps[i];
         l.color = (Vector3){ 1.35f, 1.52f, 2.10f }; // cool moonlight-white
         l.radius = 10.5f;
-        l.lampIndex = li;
-        l.dynSlot = -1;
         out[n++] = l;
     }
     int accentBase = MAX_BARRELS + WORLD_MAX_STREET_LAMPS;
@@ -1679,8 +1743,6 @@ static void GatherLights(Game* g, PointLight* out, int* count) {
         l.color = (i == 0) ? (Vector3){ 0.75f, 2.20f, 2.80f }  // cyan flood
                            : (Vector3){ 1.65f, 1.15f, 2.75f }; // violet flood
         l.radius = (i == 0) ? 13.0f : 12.0f;
-        l.lampIndex = li;
-        l.dynSlot = -1;
         out[n++] = l;
     }
 
@@ -1694,8 +1756,6 @@ static void GatherLights(Game* g, PointLight* out, int* count) {
         l.pos = p;
         l.color = (Vector3){ 4.20f, 2.80f, 1.30f };
         l.radius = 9.0f;
-        l.lampIndex = -1;
-        l.dynSlot = -1;
         out[n++] = l;
     }
     if (g->boomTimer > 0 && n < SHADOW_MAX_LIGHTS) {
@@ -1712,8 +1772,6 @@ static void GatherLights(Game* g, PointLight* out, int* count) {
         l.pos = g->boomPos;
         l.color = (Vector3){ 7.5f * inten, 3.6f * inten, 0.9f * inten };
         l.radius = 20.0f + 6.0f * rel;
-        l.lampIndex = -1;
-        l.dynSlot = -1;
         out[n++] = l;
     }
     for (int i = 0; i < MAX_ENEMIES && n < SHADOW_MAX_LIGHTS; i++) {
@@ -1725,17 +1783,9 @@ static void GatherLights(Game* g, PointLight* out, int* count) {
                            e->position.z + d.z * 1.2f };
         l.color = (Vector3){ 3.80f, 2.50f, 1.20f };
         l.radius = 8.0f;
-        l.lampIndex = -1;
-        l.dynSlot = -1;
         out[n++] = l;
     }
 
-    // Tag each map light with its dynamic actor-atlas row. All map lights get
-    // refreshed every frame, so dynSlot == lampIndex (or -1 if the atlas is
-    // unavailable / shadows are off).
-    for (int i = 0; i < n; i++)
-        out[i].dynSlot = (out[i].lampIndex >= 0)
-                       ? Shadow_LampDynSlot(&g->shadow, out[i].lampIndex) : -1;
     *count = n;
 }
 
@@ -1752,38 +1802,25 @@ void Game_Draw(Game* g) {
     // never shows a color seam.
     ClearBackground((Color){ 195, 215, 232, 255 });
 
-    // PASS 1: sun shadow map (casters only: no sky/grid/FX/decals/tracers).
-    // Lighting and shadowing are separate: F6 turns shadow sampling off but
-    // keeps the sun/ambient/point-light shader, so the world never falls back
-    // to flat unlit vertex colours.
+    // Shadows are traced in the lit fragment shader (MC-style): no caster
+    // pass and no depth map. Upload this frame's world/actor AABBs once, then
+    // the sun and lamp rays slab-test them per pixel. F6/quality 0 skips the
+    // rays but keeps sun, ambient and point lighting.
     bool shadowOn = g->shadow.available && g->shadow.enabled;
     bool lit = g->shadow.available;
     Vector3 camFwd = Vector3Normalize(Vector3Subtract(g->camera.target, g->camera.position));
     if (shadowOn) {
-        Shadow_UpdateLight(&g->shadow, g->camera.position, camFwd);
-        Shadow_BeginCasterPass(&g->shadow);
-        // CLASSIC has hand-placed trees/props whose shadows are part of its
-        // look. Random cities only need the collision boxes: their painted
-        // pads, lane paint, grass and pebbles would just cost depth draws.
-        if (g->world.mode == WORLD_CLASSIC)
-            World_DrawLit(&g->world, g->gameTime, g->camera.position);
-        else
-            World_DrawCasters(&g->world);
-        DrawBarrels(g->barrels, MAX_BARRELS, g->gameTime, false);
-        Pickup_Draw(g->pickups, MAX_PICKUPS, g->camera.position);
-        Enemy_DrawAll(g->enemies, MAX_ENEMIES, g->player.position,
-                      g->camera.position, camFwd, g->gameTime, false,
-                      g->ragdolls == NULL);
-        Ragdoll_Draw(g->ragdolls, false, g->gameTime);
-        Player_DrawShadowBody(&g->player, g->yaw, g->pitch);
-        Net_DrawBodies(&g->net, g->gameTime, false);
-        Shadow_EndCasterPass(&g->shadow);
-
-        // PASS 1b: per-frame actor atlas for every map light (player, enemies
-        // and loose barrels cast shadows inside every light pool)
-        if (g->set.pointLights)
-            Shadow_UpdateLampDyn(&g->shadow, g->camera.position, g->lampPos,
-                                 g->lampCount, CastLampDynActors, g);
+        ShadowBlocker blockers[SHADOW_MAX_BLOCKERS];
+        int nb = 0;
+        GatherShadowBlockers(g, blockers, &nb);
+        Shadow_SetBlockers(&g->shadow, blockers, nb);
+        static bool blockerLog = false;
+        if (!blockerLog) {
+            blockerLog = true;
+            TraceLog(LOG_INFO, "Shadow blockers: %d uploaded (cap %d)", nb,
+                     g->shadow.quality == SHADOW_QUAL_LOW ? 16 :
+                     g->shadow.quality == SHADOW_QUAL_HIGH ? 64 : SHADOW_MAX_BLOCKERS);
+        }
     }
 
     rlSetClipPlanes(0.08, 400.0);

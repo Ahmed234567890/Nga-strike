@@ -81,7 +81,7 @@ typedef struct {
     float landDip;   // viewmodel dip on landing
     // v3.1: static lamp positions cached at bake time (dynamic actor shadows
     // re-select the two nearest of these every frame) + explosion blast light
-    Vector3 lampPos[SHADOW_MAX_BAKED_LAMPS];
+    Vector3 lampPos[SHADOW_MAX_MAP_LIGHTS];
     int lampCount;
     float boomTimer;
     Vector3 boomPos;

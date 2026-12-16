@@ -1007,7 +1007,7 @@ void Enemy_DrawAll(const Enemy* enemies, int count, Vector3 playerPos,
         float rollLean = (e->state == E_STRAFE) ? e->strafeDir * 6.0f : 0.0f;
 
         // Soft blob shadow: test on, write off (never erases ground/props
-        // behind it). Only used when the real shadow map is unavailable.
+        // behind it). Only used when ray-traced shadows are unavailable/off.
         if (fakeBlobs) {
             rlDrawRenderBatchActive();
             rlDisableDepthMask();

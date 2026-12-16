@@ -27,10 +27,6 @@ void Player_Jump(Player* p);
 void Player_Respawn(Player* p);
 bool Player_TakeDamage(Player* p, float dmg);
 
-// Blocky body silhouette drawn ONLY during the shadow caster pass so the
-// player casts a real shadow on the ground (FPS: body itself is invisible).
-void Player_DrawShadowBody(const Player* p, float yaw, float pitch);
-
 // First-person legs: drawn in the viewmodel RT with the REAL world camera so
 // they line up with the ground. Fades out while aiming down sights.
 void Player_DrawLegs(const Player* p, float yaw, float bobTime, float speed,
