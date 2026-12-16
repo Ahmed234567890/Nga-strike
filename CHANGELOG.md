@@ -6,6 +6,76 @@ Documentation rules live in [`AGENTS.md`](AGENTS.md).
 
 ## 2026-12-16
 
+### Shadow/world performance pass (zero visual change)
+
+- **Replaced the shader's linear blocker loop with a per-frame SAH BVH**
+  (`src/render/shadows.c`, `src/render/shadows.h`). Up to 128 blocker AABBs are
+  binned on the CPU, split by surface-area heuristic and packed into a
+  2 x 256 RGBA32F texture (`min.xyz + leaf marker/subtree`, `max.xyz + right
+  child/flags`). The fragment shader walks it stacklessly: a missed cluster
+  jumps over its whole subtree, so each ray slab-tests only the leaves it can
+  reach. Leaves keep the exact original AABBs and `t0 > 0.05 && t0 < maxT`
+  test, so the visible/hidden result is unchanged.
+- **Both jittered sun rays share one tree walk** (`traceBoxes2`): each node is
+  fetched once and slab-tested against both directions, stopping as soon as
+  both have a hit. At LOW the single-ray path is unchanged.
+- **Quality caps moved to the gather:** `Game_Draw` now truncates the
+  nearest-first blocker list to 16/64/128 before upload, so the BVH contains
+  exactly the leaves the old shader loop would have tested at that tier.
+- **Frustum culling for presentation geometry** (`Cull_Build`, `Cull_Box`,
+  `Cull_Sphere`): buildings/windows, city block pads, lane paint and zebra
+  crossings are skipped only when their support radius is fully outside the
+  camera pyramid. The test is conservative (exact support radius, same 0.08 /
+  400 m clip planes), so no visible box or window grid is removed at the
+  edges. Props are deliberately **not** culled: raylib's `DrawCylinderEx`
+  emits no normals and inherits the last one, so skipping a lamp or tree
+  changed the shading of every cylinder after it (found via a yaw-90 A/B).
+  Random-map props get an explicit normal-state restore matching the old
+  ground-then-props order.
+- **Draw order:** props keep their original order and boxes keep their
+  original layout order (front-to-back box sorting produced real 1 px
+  depth-tie seams and was reverted). The flat ground and city ground now draw
+  after the buildings, so the ray-traced shader no longer shades fragments
+  that the buildings overwrite. Props, pebbles and boxes are otherwise
+  unchanged.
+- **Sky split:** `World_DrawSky` now draws the dome/skyline/clouds and a new
+  `World_DrawSun` draws the additive halo and disc. `Game_Draw` calls sky,
+  then sun, then grid/world. Drawing the sun before the dome let the opaque
+  dome overwrite the glow; drawing it after restores the original additive
+  result while depth testing still lets world geometry occlude it.
+- **Cylinder normal restore:** `World_DrawLit` ends with
+  `rlNormal3f(-1,0,0)`, the last normal the original cube pass left before
+  the barrels/FX. Without it the ground-last order left `+Y` and barrels
+  gained a bright top-lit stripe. Barrel pixel `(711,365)` and sun/cloud
+  pixel `(1047,17)` now match the reference exactly.
+- **Rejected experiments:** an integer `hash21` changed the dither pattern
+  (reverted to the original sin hash); sorting boxes front-to-back caused
+  1 px seams; culling trees/lamps changed cylinder shading. All three are
+  recorded here so they are not retried blindly.
+- **A/B verification:** spawn captures at shadows off/on and lights off/on
+  (`final4_*`) differ from the reference only on 1 px MSAA/depth-tie edges:
+  `0/0` 701 px >2 / 236 >16 / max 45, `0/1` 699 / 236 / 45,
+  `3/0` 708 / 281 / 45, `3/1` 705 / 281 / 45; **zero non-edge pixels >16**
+  in every case. Culling on/off was compared at yaws 0/45/90/135/180/225/
+  270/315 and pitch +/-30 at 0/90/180/270: 11 views pixel-identical, the
+  other 5 differed only in the distant horizon band (1-42 px >2). A
+  reference-vs-reference repeat differed by 17 px >2 / max 33 in the same
+  band, so that residue is llvmpipe run-to-run nondeterminism, not culling.
+  The earlier yaw-90 canopy delta is gone: tree region max 0 at yaw 90/270.
+- **Performance (1280x720, Xephyr/llvmpipe, ULTRA, lights on, frozen spawn):**
+  single-thread `LP_NUM_THREADS=1` median **1355.3 ms -> 317.9 ms (4.26x,
+  ~1 -> ~3 FPS)**; four threads measured **841.4 -> 167.6 ms (5.0x, ~1 -> ~6
+  FPS)** in the low-load run and **688.1 -> 207.4 ms (3.3x, ~1 -> ~5 FPS)**
+  in the later loaded run. The spread is host contention, not code.
+- **Verification:** `ninja`, `ninja nga_strike_debug`, `ninja nga_strike_mj`,
+  `ninja check` and `ninja check-mj` pass. Single-player `Esc` opens/closes
+  the menu and freezes the world (log + identical world strips across a 2 s
+  pause); a two-instance host/join session connected with matching layout
+  hash `365ac7cc080d5da9`, both menus opened/closed without pausing the
+  session, and no peer timeouts appeared. XTest key taps must be held for
+  ~0.8 s at software-GL frame rates or they fall between frames.
+- Main code commit: `cdc36fc`.
+
 ### MC-style ray-traced shadows (lighting engine v5)
 
 - **Replaced the v4 rasterized shadow maps with MC's per-pixel ray-traced

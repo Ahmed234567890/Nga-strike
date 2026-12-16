@@ -221,15 +221,41 @@
 - [x] Verified `ninja`, `ninja nga_strike_debug`, `ninja nga_strike_mj`,
       `ninja check`, `ninja check-mj`; Xephyr screenshots show sun shadows,
       lamp pools and F6 shadows-off while lighting stays on
-- [ ] Measure the real-GPU cost of ULTRA. Xephyr llvmpipe (no GPU) runs
-      1280×720 ULTRA at ~2 FPS / 502 ms, so the software number is not a
-      target; if a low-end GPU struggles, add a spatial index or lower the
-      default blocker cap
+- [ ] Measure the real-GPU cost of ULTRA. Xephyr llvmpipe (no GPU) now runs
+      1280×720 ULTRA at ~3–6 FPS / 207–318 ms after the BVH/draw-order pass
+      (down from ~2 FPS / 502 ms), so the software number is still not a
+      target. The BVH spatial index is in place; real-GPU timing and a
+      low-end-GPU quality decision remain
 - [ ] Lamp rays still share the camera's global blocker list. A per-lamp
       nearby set would cut shader work on large maps but needs a second
       blocker layout
 - [ ] Dynamic shadows use one AABB per actor (ragdolls use the pelvis box
       only); full pose-fitted blockers are deferred
+
+## Shadow & World Performance Pass ✅ DONE (2026-12-16)
+- [x] Replaced the shader's linear blocker loop with a per-frame SAH BVH in a
+      2×256 RGBA32F texture; stackless traversal skips missed subtrees and
+      leaves keep the exact original slab test
+- [x] Combined both jittered sun rays into one `traceBoxes2` tree walk; LOW
+      keeps the single-ray path and all quality caps still use the nearest
+      16/64/128 blockers
+- [x] Added conservative frustum culling for buildings/windows and city
+      ground paint; props stay unculled because `DrawCylinderEx` inherits the
+      previous normal and skipping one changes later cylinder shading
+- [x] Ground-last draw order (no ray-traced shading under buildings), sky and
+      sun split so the additive halo survives the opaque dome, preserved box
+      layout order, and restored the `-X` normal before barrels/FX
+- [x] A/B at four shadow/light settings differs only on 1 px reference edges
+      with zero non-edge pixels >16; cull on/off matches at 11 of 16 yaw/pitch
+      views and the rest differ only in the known llvmpipe horizon
+      nondeterminism (reference-vs-reference shows the same band)
+- [x] Software baseline improved from ~1 FPS to ~3–6 FPS at 1280×720 ULTRA
+      (4.26× stable single-thread, 3.3–5.0× with four threads depending on
+      host load)
+- [ ] Real-GPU frame cost remains unmeasured; the software speedup is a
+      regression guard, not a hardware target
+- [ ] Per-lamp blocker sets are still a possible large-map win; the shared
+      camera BVH is the current design
 
 ## Lighting & Shadow Pass ✅ DONE
 - [x] Shadow volume follows the player across the whole playable map

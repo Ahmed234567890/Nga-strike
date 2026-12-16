@@ -337,6 +337,14 @@ build self-contained.
   softens silhouette edges the way MC's shade pass does; the diffuse term uses
   `pow(ndl, 0.78)` for a softer terminator. **ULTRA** keeps all nearby blockers
   (up to 128), **HIGH** the nearest 64 and **LOW** the nearest 16.
+- The rays are accelerated by a per-frame SAH BVH packed into a 2×256 RGBA32F
+  texture. The shader walks it stacklessly and both jittered sun rays share one
+  traversal, so each ray only slab-tests the clusters and leaves it can reach.
+  Buildings and window grids are frustum-culled and the flat ground is drawn
+  after them. This is a pure speed change: A/B captures match the previous v5
+  renderer except for 1 px MSAA edges. On Xephyr's software GL (no GPU) the
+  1280×720 ULTRA spawn view went from ~1 FPS to ~3–6 FPS depending on thread
+  count and host load; real-GPU timing is still unmeasured.
 - Every map light casts shadows: barrel lamps (warm orange), street lamps
   (cool white) and accent floods (cyan/violet). Each lamp traces one ray, and
   only for receivers inside its radius. The barrel that owns a lamp is
