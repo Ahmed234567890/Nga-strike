@@ -430,7 +430,7 @@ Settings are stored in `nga.cfg` next to the game and saved whenever a persisted
 | World (Next Map) | CLASSIC / RANDOM 100 / RANDOM 256 — staged until the next **NEW MAP**; shows `(PENDING)` when it differs from the live map; clients show `HOST` |
 | New Map (Regenerate) | Generates a new seeded layout after a second confirmation press; solo/host only and resets the round |
 | Copy Map Seed | Copies the live random map's seed to the clipboard; Classic shows `COPY MAP SEED - CLASSIC` |
-| AI bot count | 2–6; extra slots are parked and do not respawn until the cap is raised again; solo/host only |
+| AI bot count | 2–6; extra slots are parked and do not respawn until the cap is raised again, while the current squad keeps fighting through cap changes; solo/host only |
 | AI Enemies | on / off — off despawns every bot and stops spawning; on brings them back gradually |
 | Bots Fight Each Other | on / off — when on, bots also target and damage each other (nearest visible target still wins); host-controlled in multiplayer |
 

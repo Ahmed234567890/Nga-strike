@@ -204,7 +204,7 @@
 - [x] Verified both builds launch; `nga_strike_mj` logs the live model with 92
       Classic boxes and runs without physics errors
 
-## Rich Tabbed Settings ✅ DONE (2026-12-16, `a254cf6`)
+## Rich Tabbed Settings ✅ DONE (2026-12-16, `a254cf6` + `048894d`)
 - [x] Split the pause menu into VIDEO / AUDIO / GAMEPLAY / MATCH pages plus the
       existing solo CHEATS page, with per-page selection, contextual help,
       keyboard/mouse navigation and live application
@@ -220,7 +220,9 @@
       still use the historical 1.03/1.08/1.06 constants
 - [x] Added host/solo-authoritative `Game_SetBotCount` and
       `Enemy_SetActiveCount`; `Enemy_UpdateAll` now ticks only active slots and
-      parked slots never respawn
+      parked slots never respawn. A follow-up (`048894d`) keeps the live squad
+      and its respawn timers intact when the cap is raised; only parked slots
+      are trickled back in. `test_enemy_nav` covers the transitions
 - [x] Fixed held-key auto-repeat flipping toggles multiple times (found when
       one AI-toggle hold logged on/off/on/off on the 2–5 FPS software-GL box):
       only continuous sliders repeat; the cheats page repeat path was fixed too

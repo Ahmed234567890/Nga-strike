@@ -34,7 +34,10 @@ Documentation rules live in [`AGENTS.md`](AGENTS.md).
   quit. Bot count is host/solo authority: `Enemy_SetActiveCount` parks slots
   above the cap with an infinite respawn timer, `Enemy_UpdateAll` only ticks
   active slots, and raising the cap revives only the newly included slots.
-  Clients continue to see `HOST` / `HOST ONLY` for host-owned rows.
+  Clients continue to see `HOST` / `HOST ONLY` for host-owned rows. Follow-up
+  `048894d` fixed cap changes resetting the whole squad: raising the cap now
+  keeps every live bot and its normal respawn timer, and only slots parked by a
+  previous lower cap (or by AI-off) get a fresh stagger timer.
 - **Defaults preserve the previous look and feel.** Fixed 4x MSAA, ULTRA
   shadows with lamp rays, normal fog, 100% grade, cross crosshair, FPS counter,
   bob/sway/shake/viewmodel, all feedback and sound categories on, hold
@@ -67,6 +70,8 @@ Documentation rules live in [`AGENTS.md`](AGENTS.md).
   host/join session connected, the host toggled AI on (6 bots) and reduced the
   cap to 2 (logged), the client showed host-owned rows as `HOST`, both menus
   opened/closed without pausing the world, and no peer timeouts appeared.
+  `test_enemy_nav` now also covers park/lower/raise/AI-off/AI-on cap
+  transitions, and a live 6→2→3 change ran without errors.
   Temporary screenshots were removed. XTest keys must be held for >1 s at
   software-GL frame rates.
 
