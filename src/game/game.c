@@ -1813,19 +1813,28 @@ void Game_Draw(Game* g) {
         ShadowBlocker blockers[SHADOW_MAX_BLOCKERS];
         int nb = 0;
         GatherShadowBlockers(g, blockers, &nb);
+        // Quality caps use the nearest-first order from the gather: the BVH
+        // then contains exactly the boxes the old shader loop would test.
+        int cap = g->shadow.quality == SHADOW_QUAL_LOW ? 16 :
+                  g->shadow.quality == SHADOW_QUAL_HIGH ? 64 : SHADOW_MAX_BLOCKERS;
+        if (nb > cap) nb = cap;
         Shadow_SetBlockers(&g->shadow, blockers, nb);
         static bool blockerLog = false;
         if (!blockerLog) {
             blockerLog = true;
-            TraceLog(LOG_INFO, "Shadow blockers: %d uploaded (cap %d)", nb,
-                     g->shadow.quality == SHADOW_QUAL_LOW ? 16 :
-                     g->shadow.quality == SHADOW_QUAL_HIGH ? 64 : SHADOW_MAX_BLOCKERS);
+            TraceLog(LOG_INFO, "Shadow blockers: %d uploaded (cap %d)", nb, cap);
         }
     }
 
     rlSetClipPlanes(0.08, 400.0);
     BeginMode3D(g->camera);
+    // Sky first, exactly as the original pass: the dome, skyline, clouds and
+    // sun write their opaque depth before the lit world. The additive halo is
+    // drawn after the dome so it blends against it (drawing it before lets the
+    // dome overwrite the glow), and every later lit draw still depth-tests
+    // against it.
     World_DrawSky(g->gameTime, g->camera.position, g->world.limit, g->shadow.sunDir);
+    World_DrawSun(g->camera.position, g->shadow.sunDir);
     World_DrawGrid(&g->world);
     if (lit) {
         PointLight lights[SHADOW_MAX_LIGHTS];
@@ -1834,7 +1843,7 @@ void Game_Draw(Game* g) {
         g->shadow.fogEnabled = g->set.fog;
         Shadow_ApplyLit(&g->shadow, g->camera.position, lights, nl);
     }
-    World_DrawLit(&g->world, g->gameTime, g->camera.position);
+    World_DrawLit(&g->world, g->gameTime, g->camera);
     DrawBarrels(g->barrels, MAX_BARRELS, g->gameTime, !shadowOn);
     Pickup_Draw(g->pickups, MAX_PICKUPS, g->camera.position);
     Enemy_DrawAll(g->enemies, MAX_ENEMIES, g->player.position,

@@ -100,10 +100,13 @@ uint64_t World_LayoutHash(const WorldMap* map);
 int World_NavPath(const WorldMap* map, Vector3 from, Vector3 to,
                   Vector3* outPath, int maxPoints);
 
-// Lit group: ground, props, boxes and generated scenery.
-void World_DrawLit(const WorldMap* map, float time, Vector3 camPos);
+// Lit group: ground, props, boxes and generated scenery. Visibility is
+// frustum-culled; the shadow blocker list is gathered separately so offscreen
+// geometry still casts the same shadows.
+void World_DrawLit(const WorldMap* map, float time, Camera3D cam);
 // Unlit lines: drawn with the default shader.
 void World_DrawGrid(const WorldMap* map);
+void World_DrawSun(Vector3 camPos, Vector3 sunDir);
 void World_DrawSky(float time, Vector3 camPos, float limit, Vector3 sunDir);
 
 // Shadow blockers: collision boxes near camPos plus the classic trees and

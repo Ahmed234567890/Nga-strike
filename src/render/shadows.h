@@ -20,8 +20,12 @@
 //     every frame,
 //
 // using exactly MC's slab test. No depth map, no cube atlas, no shadow-pass
-// draw calls. F6 / quality 0 still keeps the sun, ambient and lamp lighting;
-// it only stops the visibility rays.
+// draw calls. The boxes are packed into an SAH BVH every frame; the shader
+// walks it stacklessly (each internal node stores the size of its subtree, so
+// a missed cluster jumps past it in one step) and only slab-tests leaves it
+// can reach. The result is exactly the same any-hit test as the old linear
+// loop with far fewer AABB tests per ray. F6 / quality 0 still keeps the sun,
+// ambient and lamp lighting; it only stops the visibility rays.
 //
 // LOW uses one ray over the nearest 16 blockers, HIGH uses MC's two jittered
 // rays over the nearest 64, ULTRA keeps the two rays but uploads every nearby
@@ -31,6 +35,9 @@
 #define SHADOW_MAX_LIGHTS        24
 #define SHADOW_MAX_MAP_LIGHTS    12   // stable slots: barrels, street + accent lamps
 #define SHADOW_MAX_BLOCKERS     128
+// A balanced binary BVH over 128 leaves needs at most 255 nodes; round up so
+// the texture height stays a power of two.
+#define SHADOW_MAX_BVH_NODES    256
 
 typedef enum {
     SHADOW_QUAL_OFF   = 0,
@@ -68,10 +75,13 @@ typedef struct {
     unsigned int litProg;   // forward lighting + ray-traced visibility
     int litLocs[32];
 
-    unsigned int blockerTex; // 2 x SHADOW_MAX_BLOCKERS RGBA32F
-    int blockerCount;
+    unsigned int blockerTex; // 2 x SHADOW_MAX_BVH_NODES RGBA32F BVH nodes
+    int blockerCount;        // leaf boxes (0 = no visibility rays)
+    int bvhNodes;            // packed node count (traversal bound)
 
     int locSunDir;
+    int locSunTax;    // sun tangent basis, precomputed on the CPU
+    int locSunTax2;
     int locSunColor;
     int locAmbSky;
     int locAmbGnd;
@@ -79,7 +89,7 @@ typedef struct {
     int locShadowOn;
     int locQuality;
     int locBlockerTex;
-    int locBlockerCount;
+    int locBvhNodes;
     int locFogOn;
     int locFogColor;
     int locFogStart;
@@ -108,8 +118,9 @@ void Shadow_SetWorldLimit(ShadowMap* s, float limit);
 // Quality tier. quality 0 disables visibility rays, not lighting.
 void Shadow_SetQuality(ShadowMap* s, int quality);
 
-// Upload this frame's blockers. Called once before the lit pass; the shader
-// reads them with texelFetch so there is no uniform-array size limit.
+// Upload this frame's blockers. Called once before the lit pass; the boxes are
+// packed into a BVH and read with texelFetch, so there is no uniform-array size
+// limit and each ray tests only the nodes it can actually reach.
 void Shadow_SetBlockers(ShadowMap* s, const ShadowBlocker* blockers, int count);
 
 // Bind the forward lighting program and upload sun, map lights and transient

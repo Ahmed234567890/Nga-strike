@@ -18,11 +18,14 @@
 //   are already in world space; the batch only supplies the camera MVP. The
 //   shader can therefore use `vertexPosition` directly as a world position.
 //
-//   Blockers live in a 2 x SHADOW_MAX_BLOCKERS RGBA32F texture:
-//     texel (0, i) = AABB min.xyz, flags
-//     texel (1, i) = AABB max.xyz, flags
-//   texelFetch avoids filtering (which would corrupt min/max) and keeps the
-//   shader free of the GL 3.3 uniform-array component limit.
+//   Blockers live in a 2 x SHADOW_MAX_BVH_NODES RGBA32F texture, laid out as a
+//   balanced binary BVH:
+//     texel (0, node) = bounds min.xyz, left child (or -(leaf+1))
+//     texel (1, node) = bounds max.xyz, right child (or leaf flags)
+//   texelFetch avoids filtering (which would corrupt bounds) and keeps the
+//   shader free of the GL 3.3 uniform-array component limit. Leaves carry the
+//   same min/max as the original blocker texels, so traversal returns exactly
+//   the same visible/hidden answer as the old linear loop.
 
 #if SHADOW_MAX_LIGHTS != 24
 #error "kLitFS hard-codes SL_MAX_LIGHTS 24; keep SHADOW_MAX_LIGHTS in sync"
@@ -53,6 +56,10 @@ static const char* kLitVS =
 //   i1 = (min - o)/rd; i2 = (max - o)/rd
 //   t0 = max(min(i1,i2)); t1 = min(max(i1,i2))
 //   blocked when t1 > t0 && t0 > 0.05 && t0 < maxT
+// The boxes are stored as a BVH, so each ray first rejects whole clusters and
+// only slab-tests the leaves it can reach. Internal node bounds are the union
+// of their children; a node whose interval cannot overlap [0.05, maxT] is
+// skipped. This is an exact acceleration, not a sampling change.
 // The sun uses two jittered rays near the camera (MC uses fdist < 46 m) and
 // one ray farther out. Lamps use a single ray per light.
 static const char* kLitFS =
@@ -62,6 +69,8 @@ static const char* kLitFS =
 "in vec4 vColor;\n"
 "in vec3 vWorldPos;\n"
 "uniform vec3 sunDir;\n"
+"uniform vec3 sunTax;\n"
+"uniform vec3 sunTax2;\n"
 "uniform vec3 sunColor;\n"
 "uniform vec3 ambientSky;\n"
 "uniform vec3 ambientGround;\n"
@@ -69,7 +78,7 @@ static const char* kLitFS =
 "uniform float shadowOn;\n"
 "uniform int shadowQuality;\n"
 "uniform sampler2D blockerTex;\n"
-"uniform int blockerCount;\n"
+"uniform int bvhNodes;\n"
 "uniform float fogOn;\n"
 "uniform vec3 fogColor;\n"
 "uniform float fogStart;\n"
@@ -88,29 +97,99 @@ static const char* kLitFS =
 "float saturate(float x) { return clamp(x, 0.0, 1.0); }\n"
 "float hash21(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233)))*43758.5453); }\n"
 "float traceBoxes(vec3 ro, vec3 rd, float maxT, int mask) {\n"
-"  if (blockerCount <= 0) return 1.0;\n"
+"  if (bvhNodes <= 0) return 1.0;\n"
 "  vec3 d = rd;\n"
 "  if (abs(d.x) < 1e-6) d.x = (d.x < 0.0) ? -1e-6 : 1e-6;\n"
 "  if (abs(d.y) < 1e-6) d.y = (d.y < 0.0) ? -1e-6 : 1e-6;\n"
 "  if (abs(d.z) < 1e-6) d.z = (d.z < 0.0) ? -1e-6 : 1e-6;\n"
 "  vec3 inv = 1.0/d;\n"
-"  for (int i = 0; i < blockerCount; i++) {\n"
-"    vec4 mn = texelFetch(blockerTex, ivec2(0, i), 0);\n"
-"    vec4 mx = texelFetch(blockerTex, ivec2(1, i), 0);\n"
-"    if ((int(mx.w + 0.5) & mask) == 0) continue;\n"
+"  // Stackless depth-first walk: a node's positive meta value is the size\n"
+"  // of its subtree, so a missed cluster jumps straight past it. Local\n"
+"  // arrays are spilled per lane by software rasterizers, so this avoids\n"
+"  // the old push/pop stack entirely. Internal children are contiguous:\n"
+"  // the left child is ni+1 and the right index lives in mx.w.\n"
+"  int ni = 0;\n"
+"  for (int iter = 0; iter < 256; iter++) {\n"
+"    vec4 mn = texelFetch(blockerTex, ivec2(0, ni), 0);\n"
+"    vec4 mx = texelFetch(blockerTex, ivec2(1, ni), 0);\n"
 "    vec3 a = (mn.xyz - ro)*inv;\n"
 "    vec3 b = (mx.xyz - ro)*inv;\n"
 "    vec3 lo = min(a, b);\n"
 "    vec3 hi = max(a, b);\n"
 "    float t0 = max(max(lo.x, lo.y), lo.z);\n"
 "    float t1 = min(min(hi.x, hi.y), hi.z);\n"
-"    if (t1 > t0 && t0 > 0.05 && t0 < maxT) return 0.0;\n"
+"    // Conservative cluster cull: keep only intervals that can contain a\n"
+"    // leaf hit in the original [0.05, maxT) window.\n"
+"    bool span = (t1 > t0) && (t0 < maxT) && (t1 > 0.05);\n"
+"    float meta = mn.w;\n"
+"    if (meta < 0.0) {\n"
+"      // Leaf: bounds are the blocker AABB, so this is the original slab\n"
+"      // test. A ray that starts inside the box (the local body contains\n"
+"      // the camera) must not count as blocked.\n"
+"      if (span && t0 > 0.05 && (int(mx.w + 0.5) & mask) != 0) return 0.0;\n"
+"      ni += 1;\n"
+"    } else {\n"
+"      if (span) { ni += 1; continue; }\n"
+"      ni += int(meta + 0.5);\n"
+"    }\n"
+"    if (ni >= bvhNodes) break;\n"
 "  }\n"
 "  return 1.0;\n"
 "}\n"
+"// Same test for both jittered sun rays in one tree walk: the two directions\n"
+"// differ by well under a degree, so they visit almost the same nodes. Fetch\n"
+"// each node once, slab-test it against both rays, and stop as soon as each\n"
+"// ray has found a blocker. The result is identical to two separate walks.\n"
+"vec2 traceBoxes2(vec3 ro, vec3 rd1, vec3 rd2, float maxT, int mask) {\n"
+"  if (bvhNodes <= 0) return vec2(1.0);\n"
+"  vec3 d1 = rd1;\n"
+"  if (abs(d1.x) < 1e-6) d1.x = (d1.x < 0.0) ? -1e-6 : 1e-6;\n"
+"  if (abs(d1.y) < 1e-6) d1.y = (d1.y < 0.0) ? -1e-6 : 1e-6;\n"
+"  if (abs(d1.z) < 1e-6) d1.z = (d1.z < 0.0) ? -1e-6 : 1e-6;\n"
+"  vec3 d2 = rd2;\n"
+"  if (abs(d2.x) < 1e-6) d2.x = (d2.x < 0.0) ? -1e-6 : 1e-6;\n"
+"  if (abs(d2.y) < 1e-6) d2.y = (d2.y < 0.0) ? -1e-6 : 1e-6;\n"
+"  if (abs(d2.z) < 1e-6) d2.z = (d2.z < 0.0) ? -1e-6 : 1e-6;\n"
+"  vec3 inv1 = 1.0/d1;\n"
+"  vec3 inv2 = 1.0/d2;\n"
+"  bool hit1 = false;\n"
+"  bool hit2 = false;\n"
+"  int ni = 0;\n"
+"  for (int iter = 0; iter < 256; iter++) {\n"
+"    vec4 mn = texelFetch(blockerTex, ivec2(0, ni), 0);\n"
+"    vec4 mx = texelFetch(blockerTex, ivec2(1, ni), 0);\n"
+"    vec3 a = (mn.xyz - ro)*inv1;\n"
+"    vec3 b = (mx.xyz - ro)*inv1;\n"
+"    vec3 lo = min(a, b);\n"
+"    vec3 hi = max(a, b);\n"
+"    float t01 = max(max(lo.x, lo.y), lo.z);\n"
+"    float t11 = min(min(hi.x, hi.y), hi.z);\n"
+"    bool span1 = (t11 > t01) && (t01 < maxT) && (t11 > 0.05);\n"
+"    a = (mn.xyz - ro)*inv2;\n"
+"    b = (mx.xyz - ro)*inv2;\n"
+"    lo = min(a, b);\n"
+"    hi = max(a, b);\n"
+"    float t02 = max(max(lo.x, lo.y), lo.z);\n"
+"    float t12 = min(min(hi.x, hi.y), hi.z);\n"
+"    bool span2 = (t12 > t02) && (t02 < maxT) && (t12 > 0.05);\n"
+"    float meta = mn.w;\n"
+"    if (meta < 0.0) {\n"
+"      bool flags = (int(mx.w + 0.5) & mask) != 0;\n"
+"      if (flags && span1 && t01 > 0.05) hit1 = true;\n"
+"      if (flags && span2 && t02 > 0.05) hit2 = true;\n"
+"      if (hit1 && hit2) return vec2(0.0);\n"
+"      ni += 1;\n"
+"    } else {\n"
+"      if (span1 || span2) { ni += 1; continue; }\n"
+"      ni += int(meta + 0.5);\n"
+"    }\n"
+"    if (ni >= bvhNodes) break;\n"
+"  }\n"
+"  return vec2(hit1 ? 0.0 : 1.0, hit2 ? 0.0 : 1.0);\n"
+"}\n"
 "float sunVisibility(vec3 hp, vec3 n, float camDist) {\n"
-"  vec3 tax = normalize(cross(sunDir, vec3(0.0, 1.0, 0.0)) + vec3(1e-4, 0.0, 0.0));\n"
-"  vec3 tax2 = cross(sunDir, tax);\n"
+"  vec3 tax = sunTax;\n"
+"  vec3 tax2 = sunTax2;\n"
 "  vec3 ro = hp + n*0.06;\n"
 "  if (shadowQuality <= 1) return traceBoxes(ro, sunDir, 150.0, 1);\n"
 "  float a = hash21(gl_FragCoord.xy);\n"
@@ -120,8 +199,8 @@ static const char* kLitFS =
 "  vec3 d1 = normalize(sunDir + tax*o1 + tax2*o2);\n"
 "  if (camDist >= 46.0) return traceBoxes(ro, d1, 150.0, 1);\n"
 "  vec3 d2 = normalize(sunDir - tax*o1 - tax2*o2);\n"
-"  return 0.5*(traceBoxes(ro, d1, 150.0, 1) +\n"
-"              traceBoxes(ro, d2, 150.0, 1));\n"
+"  vec2 v = traceBoxes2(ro, d1, d2, 150.0, 1);\n"
+"  return 0.5*(v.x + v.y);\n"
 "}\n"
 "float lampVisibility(vec3 hp, vec3 n, vec3 lp) {\n"
 "  vec3 dv = lp - hp;\n"
@@ -198,7 +277,9 @@ static const char* kLitFS =
 "  float ff = clamp((camDist - fogStart)/max(fogRange, 0.001), 0.0, 1.0)*fogMax;\n"
 "  float hf = exp(-max(vWorldPos.y, 0.0)*0.13)*(1.0 - exp(-camDist*0.025))*0.10;\n"
 "  ff = clamp(ff + hf, 0.0, 1.0)*fogOn;\n"
-"  float sunAmt = pow(max(dot(vdir, sunDir), 0.0), 6.0);\n"
+"  float sa = max(dot(vdir, sunDir), 0.0);\n"
+"  float sa2 = sa*sa;\n"
+"  float sunAmt = sa2*sa2*sa2;\n"
 "  vec3 fogCol = mix(fogColor, vec3(1.0, 0.82, 0.62), sunAmt*0.45);\n"
 "  col = mix(col, fogCol, ff);\n"
 "  col = max(col, vec3(0.0))*exposure;\n"
@@ -257,6 +338,264 @@ static int GetArrayLoc(unsigned int prog, const char* name) {
 // Public API
 // ---------------------------------------------------------------------------
 
+// ---------------------------------------------------------------------------
+// CPU BVH build
+// ---------------------------------------------------------------------------
+// Nga-Strike has at most 128 blockers, so a simple median-split BVH is built
+// from scratch each frame (a few microseconds). The shader traverses the same
+// tree for every ray; cluster bounds reject most boxes before the slab test.
+
+typedef struct {
+    float mn[3], mx[3];
+    int left, right;  // internal children, -1 on a leaf
+    int leaf;         // input box index, -1 on an internal node
+    int flags;
+    int subtree;      // nodes in this subtree (internal escape distance)
+} BlockerNode;
+
+#define BVH_BINS 12
+
+typedef struct {
+    int count;
+    float mn[3], mx[3];
+} BvhBin;
+
+static float BvhSurfaceArea(const float* mn, const float* mx) {
+    float dx = mx[0] - mn[0];
+    float dy = mx[1] - mn[1];
+    float dz = mx[2] - mn[2];
+    if (dx < 0) dx = 0;
+    if (dy < 0) dy = 0;
+    if (dz < 0) dz = 0;
+    return 2.0f*(dx*dy + dx*dz + dy*dz);
+}
+
+static void BvhBinAdd(BvhBin* bin, const ShadowBlocker* b, int index) {
+    const Box* box = &b[index].box;
+    float lo[3] = { box->center.x - box->halfExtents.x,
+                    box->center.y - box->halfExtents.y,
+                    box->center.z - box->halfExtents.z };
+    float hi[3] = { box->center.x + box->halfExtents.x,
+                    box->center.y + box->halfExtents.y,
+                    box->center.z + box->halfExtents.z };
+    bin->count++;
+    for (int k = 0; k < 3; k++) {
+        if (lo[k] < bin->mn[k]) bin->mn[k] = lo[k];
+        if (hi[k] > bin->mx[k]) bin->mx[k] = hi[k];
+    }
+}
+
+static void BvhLeafBounds(const ShadowBlocker* b, const int* ids, int n,
+                          float* mn, float* mx) {
+    mn[0] = mn[1] = mn[2] = 1e30f;
+    mx[0] = mx[1] = mx[2] = -1e30f;
+    for (int i = 0; i < n; i++) {
+        const Box* box = &b[ids[i]].box;
+        float lo[3] = { box->center.x - box->halfExtents.x,
+                        box->center.y - box->halfExtents.y,
+                        box->center.z - box->halfExtents.z };
+        float hi[3] = { box->center.x + box->halfExtents.x,
+                        box->center.y + box->halfExtents.y,
+                        box->center.z + box->halfExtents.z };
+        for (int k = 0; k < 3; k++) {
+            if (lo[k] < mn[k]) mn[k] = lo[k];
+            if (hi[k] > mx[k]) mx[k] = hi[k];
+        }
+    }
+}
+
+static float BlockerCenterAxis(const ShadowBlocker* b, int index, int axis) {
+    const Vector3 c = b[index].box.center;
+    return axis == 0 ? c.x : (axis == 1 ? c.y : c.z);
+}
+
+static void SortBlockerIds(const ShadowBlocker* b, int* ids, int n, int axis) {
+    // Insertion sort: n <= 128 and the boxes are already spatially coherent.
+    for (int i = 1; i < n; i++) {
+        int key = ids[i];
+        float kc = BlockerCenterAxis(b, key, axis);
+        int j = i - 1;
+        while (j >= 0 && BlockerCenterAxis(b, ids[j], axis) > kc) {
+            ids[j + 1] = ids[j];
+            j--;
+        }
+        ids[j + 1] = key;
+    }
+}
+
+static int BvhBinIndex(const ShadowBlocker* b, int index, int axis,
+                       float cmin, float scale) {
+    float c = BlockerCenterAxis(b, index, axis);
+    int bin = (int)((c - cmin)*scale);
+    if (bin < 0) bin = 0;
+    if (bin >= BVH_BINS) bin = BVH_BINS - 1;
+    return bin;
+}
+
+static int BuildBlockerNode(BlockerNode* nodes, int* nodeCount,
+                            const ShadowBlocker* blockers, int* ids, int n) {
+    if (*nodeCount >= SHADOW_MAX_BVH_NODES) return -1;
+    int ni = (*nodeCount)++;
+    BlockerNode* node = &nodes[ni];
+    BvhLeafBounds(blockers, ids, n, node->mn, node->mx);
+    node->left = node->right = -1;
+    node->leaf = -1;
+    node->flags = 0;
+    node->subtree = 1;
+    if (n == 1) {
+        node->leaf = ids[0];
+        node->flags = blockers[ids[0]].flags;
+        return ni;
+    }
+
+    // Binned surface-area heuristic. Median splitting is simpler, but long
+    // walls make its cluster bounds overlap badly; SAH picks the split that
+    // keeps child boxes tight, so rays reject more of the map per node test.
+    float cmin[3] = { 1e30f, 1e30f, 1e30f };
+    float cmax[3] = { -1e30f, -1e30f, -1e30f };
+    for (int i = 0; i < n; i++) {
+        for (int k = 0; k < 3; k++) {
+            float c = BlockerCenterAxis(blockers, ids[i], k);
+            if (c < cmin[k]) cmin[k] = c;
+            if (c > cmax[k]) cmax[k] = c;
+        }
+    }
+
+    int bestAxis = 0;
+    int bestSplit = -1;
+    float bestCost = 1e30f;
+    float bestCmin = 0.0f, bestScale = 0.0f;
+    for (int axis = 0; axis < 3; axis++) {
+        float span = cmax[axis] - cmin[axis];
+        if (span < 1e-6f) continue;
+        BvhBin bins[BVH_BINS];
+        for (int k = 0; k < BVH_BINS; k++) {
+            bins[k].count = 0;
+            for (int a = 0; a < 3; a++) {
+                bins[k].mn[a] = 1e30f;
+                bins[k].mx[a] = -1e30f;
+            }
+        }
+        float scale = (float)(BVH_BINS - 1)/span;
+        for (int i = 0; i < n; i++)
+            BvhBinAdd(&bins[BvhBinIndex(blockers, ids[i], axis, cmin[axis], scale)],
+                      blockers, ids[i]);
+
+        int leftCount[BVH_BINS];
+        float leftMn[BVH_BINS][3], leftMx[BVH_BINS][3];
+        int lc = 0;
+        for (int k = 0; k < 3; k++) {
+            leftMn[0][k] = 1e30f;
+            leftMx[0][k] = -1e30f;
+        }
+        for (int b = 0; b < BVH_BINS; b++) {
+            lc += bins[b].count;
+            for (int k = 0; k < 3; k++) {
+                leftMn[b][k] = (b > 0) ? leftMn[b - 1][k] : 1e30f;
+                leftMx[b][k] = (b > 0) ? leftMx[b - 1][k] : -1e30f;
+                if (bins[b].count > 0) {
+                    if (bins[b].mn[k] < leftMn[b][k]) leftMn[b][k] = bins[b].mn[k];
+                    if (bins[b].mx[k] > leftMx[b][k]) leftMx[b][k] = bins[b].mx[k];
+                }
+            }
+            leftCount[b] = lc;
+        }
+
+        float rightMn[BVH_BINS][3], rightMx[BVH_BINS][3];
+        int rightCount[BVH_BINS];
+        int rc = 0;
+        for (int b = BVH_BINS - 1; b >= 0; b--) {
+            rc += bins[b].count;
+            for (int k = 0; k < 3; k++) {
+                rightMn[b][k] = (b < BVH_BINS - 1) ? rightMn[b + 1][k] : 1e30f;
+                rightMx[b][k] = (b < BVH_BINS - 1) ? rightMx[b + 1][k] : -1e30f;
+                if (bins[b].count > 0) {
+                    if (bins[b].mn[k] < rightMn[b][k]) rightMn[b][k] = bins[b].mn[k];
+                    if (bins[b].mx[k] > rightMx[b][k]) rightMx[b][k] = bins[b].mx[k];
+                }
+            }
+            rightCount[b] = rc;
+        }
+
+        for (int b = 0; b < BVH_BINS - 1; b++) {
+            if (leftCount[b] == 0 || rightCount[b + 1] == 0) continue;
+            float cost = BvhSurfaceArea(leftMn[b], leftMx[b])*(float)leftCount[b] +
+                         BvhSurfaceArea(rightMn[b + 1], rightMx[b + 1])*(float)rightCount[b + 1];
+            if (cost < bestCost) {
+                bestCost = cost;
+                bestAxis = axis;
+                bestSplit = b;
+                bestCmin = cmin[axis];
+                bestScale = scale;
+            }
+        }
+    }
+
+    int mid;
+    if (bestSplit >= 0) {
+        // Stable-ish in-place partition by the chosen bin plane.
+        int i = 0, j = n - 1;
+        while (i <= j) {
+            if (BvhBinIndex(blockers, ids[i], bestAxis, bestCmin, bestScale) <= bestSplit) {
+                i++;
+            } else {
+                int tmp = ids[i]; ids[i] = ids[j]; ids[j] = tmp;
+                j--;
+            }
+        }
+        mid = i;
+    } else {
+        int axis = 0;
+        float best = node->mx[0] - node->mn[0];
+        for (int k = 1; k < 3; k++) {
+            float ext = node->mx[k] - node->mn[k];
+            if (ext > best) { best = ext; axis = k; }
+        }
+        SortBlockerIds(blockers, ids, n, axis);
+        mid = n / 2;
+    }
+    if (mid <= 0 || mid >= n) mid = n / 2;
+    int left = BuildBlockerNode(nodes, nodeCount, blockers, ids, mid);
+    int right = BuildBlockerNode(nodes, nodeCount, blockers, ids + mid, n - mid);
+    node->left = left;
+    node->right = right;
+    // Children are written in DFS preorder immediately after the parent, so
+    // the shader can walk left with ni+1 and skip a missed cluster with this
+    // single count. node->left is always ni+1 by construction.
+    node->subtree = *nodeCount - ni;
+    return ni;
+}
+
+// Pack the tree into the shader's two-texel-per-node layout. Returns the number
+// of nodes written (0 when there are no blockers).
+static int BuildBlockerTexture(const ShadowBlocker* blockers, int count, float* data) {
+    memset(data, 0, sizeof(float)*SHADOW_MAX_BVH_NODES*2*4);
+    if (!blockers || count <= 0) return 0;
+    if (count > SHADOW_MAX_BLOCKERS) count = SHADOW_MAX_BLOCKERS;
+
+    BlockerNode nodes[SHADOW_MAX_BVH_NODES];
+    int ids[SHADOW_MAX_BLOCKERS];
+    for (int i = 0; i < count; i++) ids[i] = i;
+    int nodeCount = 0;
+    if (BuildBlockerNode(nodes, &nodeCount, blockers, ids, count) < 0) return 0;
+
+    for (int i = 0; i < nodeCount; i++) {
+        const BlockerNode* node = &nodes[i];
+        float* mn = &data[i*8];
+        float* mx = &data[i*8 + 4];
+        mn[0] = node->mn[0]; mn[1] = node->mn[1]; mn[2] = node->mn[2];
+        mx[0] = node->mx[0]; mx[1] = node->mx[1]; mx[2] = node->mx[2];
+        if (node->leaf >= 0) {
+            mn[3] = -(float)node->flags; // negative marks a leaf
+            mx[3] = (float)node->flags;
+        } else {
+            mn[3] = (float)node->subtree; // skip distance when the ray misses
+            mx[3] = (float)node->right;
+        }
+    }
+    return nodeCount;
+}
+
 void Shadow_Init(ShadowMap* s) {
     memset(s, 0, sizeof(*s));
     s->enabled = true;
@@ -285,6 +624,8 @@ void Shadow_Init(ShadowMap* s) {
     FillLocs(s->litLocs, s->litProg, "mvp", NULL, NULL, NULL, NULL);
 
     s->locSunDir = rlGetLocationUniform(s->litProg, "sunDir");
+    s->locSunTax = rlGetLocationUniform(s->litProg, "sunTax");
+    s->locSunTax2 = rlGetLocationUniform(s->litProg, "sunTax2");
     s->locSunColor = rlGetLocationUniform(s->litProg, "sunColor");
     s->locAmbSky = rlGetLocationUniform(s->litProg, "ambientSky");
     s->locAmbGnd = rlGetLocationUniform(s->litProg, "ambientGround");
@@ -292,7 +633,7 @@ void Shadow_Init(ShadowMap* s) {
     s->locShadowOn = rlGetLocationUniform(s->litProg, "shadowOn");
     s->locQuality = rlGetLocationUniform(s->litProg, "shadowQuality");
     s->locBlockerTex = rlGetLocationUniform(s->litProg, "blockerTex");
-    s->locBlockerCount = rlGetLocationUniform(s->litProg, "blockerCount");
+    s->locBvhNodes = rlGetLocationUniform(s->litProg, "bvhNodes");
     s->locFogOn = rlGetLocationUniform(s->litProg, "fogOn");
     s->locFogColor = rlGetLocationUniform(s->litProg, "fogColor");
     s->locFogStart = rlGetLocationUniform(s->litProg, "fogStart");
@@ -308,18 +649,18 @@ void Shadow_Init(ShadowMap* s) {
     s->locCon = rlGetLocationUniform(s->litProg, "contrast");
     s->locExposure = rlGetLocationUniform(s->litProg, "exposure");
 
-    if (s->locSunDir < 0 || s->locBlockerTex < 0 || s->locBlockerCount < 0 ||
-        s->locLightPos < 0) {
+    if (s->locSunDir < 0 || s->locBlockerTex < 0 ||
+        s->locBvhNodes < 0 || s->locLightPos < 0) {
         TraceLog(LOG_WARNING, "Shadow uniforms missing; shadows disabled");
         s->available = false;
         s->enabled = false;
         return;
     }
 
-    // 2 x N RGBA32F blocker texture. Two texels per box: min + flags, max.
-    float zeros[SHADOW_MAX_BLOCKERS*2*4];
+    // 2 x N RGBA32F BVH texture. Two texels per node: bounds + child/flags.
+    float zeros[SHADOW_MAX_BVH_NODES*2*4];
     memset(zeros, 0, sizeof(zeros));
-    s->blockerTex = rlLoadTexture(zeros, 2, SHADOW_MAX_BLOCKERS,
+    s->blockerTex = rlLoadTexture(zeros, 2, SHADOW_MAX_BVH_NODES,
                                   RL_PIXELFORMAT_UNCOMPRESSED_R32G32B32A32, 1);
     if (s->blockerTex == 0) {
         TraceLog(LOG_WARNING, "Shadow blocker texture allocation failed; shadows disabled");
@@ -348,6 +689,14 @@ void Shadow_Init(ShadowMap* s) {
     float fogStart = s->fogStart, fogRange = s->fogRange, fogMax = s->fogMax;
     float specK = 0.26f, rough = 0.42f, sat = 1.06f, con = 1.08f, exposure = 1.03f;
     if (s->locSunDir >= 0) rlSetUniform(s->locSunDir, &sun, RL_SHADER_UNIFORM_VEC3, 1);
+    // The shader used to rebuild this tangent frame for every fragment; it is
+    // constant for the whole frame, so upload it once here.
+    Vector3 sunTax = Vector3Normalize(Vector3Add(
+        Vector3CrossProduct(sun, (Vector3){ 0.0f, 1.0f, 0.0f }),
+        (Vector3){ 1e-4f, 0.0f, 0.0f }));
+    Vector3 sunTax2 = Vector3CrossProduct(sun, sunTax);
+    if (s->locSunTax >= 0) rlSetUniform(s->locSunTax, &sunTax, RL_SHADER_UNIFORM_VEC3, 1);
+    if (s->locSunTax2 >= 0) rlSetUniform(s->locSunTax2, &sunTax2, RL_SHADER_UNIFORM_VEC3, 1);
     if (s->locSunColor >= 0) rlSetUniform(s->locSunColor, &sunCol, RL_SHADER_UNIFORM_VEC3, 1);
     if (s->locAmbSky >= 0) rlSetUniform(s->locAmbSky, &ambSky, RL_SHADER_UNIFORM_VEC3, 1);
     if (s->locAmbGnd >= 0) rlSetUniform(s->locAmbGnd, &ambGnd, RL_SHADER_UNIFORM_VEC3, 1);
@@ -400,28 +749,17 @@ void Shadow_SetBlockers(ShadowMap* s, const ShadowBlocker* blockers, int count) 
     if (count < 0) count = 0;
     if (count > SHADOW_MAX_BLOCKERS) count = SHADOW_MAX_BLOCKERS;
 
-    float data[SHADOW_MAX_BLOCKERS*2*4];
-    memset(data, 0, sizeof(data));
-    for (int i = 0; i < count; i++) {
-        const Box* b = &blockers[i].box;
-        float flags = (float)blockers[i].flags;
-        float* mn = &data[i*8];
-        float* mx = &data[i*8 + 4];
-        mn[0] = b->center.x - b->halfExtents.x;
-        mn[1] = b->center.y - b->halfExtents.y;
-        mn[2] = b->center.z - b->halfExtents.z;
-        mn[3] = flags;
-        mx[0] = b->center.x + b->halfExtents.x;
-        mx[1] = b->center.y + b->halfExtents.y;
-        mx[2] = b->center.z + b->halfExtents.z;
-        mx[3] = flags;
-    }
+    float data[SHADOW_MAX_BVH_NODES*2*4];
+    int nodes = BuildBlockerTexture(blockers, count, data);
     // Flush batched geometry first: rlUpdateTexture binds GL_TEXTURE_2D and
     // the pending batch may still be holding a font/prop texture on unit 0.
     rlDrawRenderBatchActive();
-    rlUpdateTexture(s->blockerTex, 0, 0, 2, SHADOW_MAX_BLOCKERS,
-                    RL_PIXELFORMAT_UNCOMPRESSED_R32G32B32A32, data);
-    s->blockerCount = count;
+    if (nodes > 0) {
+        rlUpdateTexture(s->blockerTex, 0, 0, 2, SHADOW_MAX_BVH_NODES,
+                        RL_PIXELFORMAT_UNCOMPRESSED_R32G32B32A32, data);
+    }
+    s->blockerCount = (nodes > 0) ? count : 0;
+    s->bvhNodes = nodes;
 }
 
 void Shadow_ApplyLit(ShadowMap* s, Vector3 camPos, const PointLight* lights, int lightCount) {
@@ -432,14 +770,10 @@ void Shadow_ApplyLit(ShadowMap* s, Vector3 camPos, const PointLight* lights, int
     if (s->locShadowOn >= 0) rlSetUniform(s->locShadowOn, &shadowOn, RL_SHADER_UNIFORM_FLOAT, 1);
     int quality = s->enabled ? s->quality : 0;
     if (s->locQuality >= 0) rlSetUniform(s->locQuality, &quality, RL_SHADER_UNIFORM_INT, 1);
-    // Lower tiers test fewer of the nearest blockers. Classic fits entirely in
-    // HIGH/ULTRA; LOW is the cheap tier for weak GPUs and software GL.
-    int blockerCap = SHADOW_MAX_BLOCKERS;
-    if (quality == SHADOW_QUAL_LOW) blockerCap = 16;
-    else if (quality == SHADOW_QUAL_HIGH) blockerCap = 64;
-    int blockerCount = s->enabled ? s->blockerCount : 0;
-    if (blockerCount > blockerCap) blockerCount = blockerCap;
-    if (s->locBlockerCount >= 0) rlSetUniform(s->locBlockerCount, &blockerCount, RL_SHADER_UNIFORM_INT, 1);
+    // The caller already applied the quality cap (nearest 16/64/128). The BVH
+    // therefore contains exactly the leaves the old linear loop would test.
+    int bvhNodes = s->enabled ? s->bvhNodes : 0;
+    if (s->locBvhNodes >= 0) rlSetUniform(s->locBvhNodes, &bvhNodes, RL_SHADER_UNIFORM_INT, 1);
     if (s->locBlockerTex >= 0 && s->blockerTex) {
         // rlSetUniformSampler registers the texture in rlgl's batch state
         // (activeTextureId[]) so every flush rebinds it to the sampler unit

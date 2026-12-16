@@ -2302,12 +2302,14 @@ static void DrawSkyDome(Vector3 camPos, Vector3 sunDir) {
     rlEnd();
 }
 
-void World_DrawSky(float time, Vector3 camPos, float limit, Vector3 sunDir) {
-    DrawSkyDome(camPos, sunDir);
-    float L = limit;
-    // Sun disc and layered additive halo, placed along the same direction the
-    // lit shader uses. This keeps the visible sun aligned with sun shadows on
-    // every map size (the old fixed L*1.75 position drifted on the 256 m map).
+// Sun disc and layered additive halo, placed along the same direction the lit
+// shader uses. This keeps the visible sun aligned with sun shadows on every map
+// size (the old fixed L*1.75 position drifted on the 256 m map).
+//
+// Drawn after the opaque sky backdrop so the additive halo blends against the
+// dome, exactly as the original sky pass did. Depth testing against the world
+// (and the dome/clouds) is unchanged, so closer geometry still occludes it.
+void World_DrawSun(Vector3 camPos, Vector3 sunDir) {
     Vector3 sunPos = Vector3Add(camPos, Vector3Scale(sunDir, 300.0f));
     // Soft bloom first (depth-mask off so the quads layer), then the opaque
     // disc. The halo is drawn before the disc so the bright core sits on top
@@ -2320,6 +2322,11 @@ void World_DrawSky(float time, Vector3 camPos, float limit, Vector3 sunDir) {
     EndBlendMode();
     rlEnableDepthMask();
     DrawSphereEx(sunPos, 7.0f, 16, 12, (Color){ 255, 247, 220, 255 });
+}
+
+void World_DrawSky(float time, Vector3 camPos, float limit, Vector3 sunDir) {
+    DrawSkyDome(camPos, sunDir);
+    float L = limit;
     Color mcol = FogShade((Color){ 100, 116, 142, 255 }, 110.0f);
     Color mhi = FogShade((Color){ 160, 175, 195, 255 }, 110.0f);
     DrawCube((Vector3){ -L - 22, 6, -L - 10 }, 30, 14, 8, mcol);
@@ -2364,6 +2371,66 @@ void World_DrawSky(float time, Vector3 camPos, float limit, Vector3 sunDir) {
 
 // Layered heights: ground 0 -> patches 0.01 -> roads 0.06 top -> dashes 0.08
 // -> shadows 0.10 -> decals 0.12. No coplanar planes.
+// Conservative view-frustum culling for presentation geometry. A box that is
+// completely outside the camera pyramid cannot contribute a pixel, but its
+// window grid can still cost hundreds of immediate-mode cubes. The box's
+// support radius along each plane keeps the test exact at the edges (no
+// popping): only boxes fully behind a plane are skipped.
+typedef struct {
+    Vector3 n;
+    float d;
+} CullPlane;
+
+typedef struct {
+    CullPlane p[6];
+} CullFrustum;
+
+static void Cull_Build(CullFrustum* f, Camera3D cam) {
+    const float nearZ = 0.08f;
+    const float farZ = 400.0f;
+    Vector3 F = Vector3Normalize(Vector3Subtract(cam.target, cam.position));
+    Vector3 R = Vector3Normalize(Vector3CrossProduct(F, cam.up));
+    Vector3 U = Vector3CrossProduct(R, F);
+    float aspect = (GetScreenHeight() > 0)
+                 ? (float)GetScreenWidth() / (float)GetScreenHeight() : 1.0f;
+    float halfV = tanf(cam.fovy * DEG2RAD * 0.5f);
+    float halfH = halfV * aspect;
+
+    f->p[0].n = F;
+    f->p[0].d = -Vector3DotProduct(F, cam.position) - nearZ;
+    f->p[1].n = Vector3Negate(F);
+    f->p[1].d = Vector3DotProduct(F, cam.position) + farZ;
+    f->p[2].n = Vector3Normalize(Vector3Add(R, Vector3Scale(F, halfH)));
+    f->p[2].d = -Vector3DotProduct(f->p[2].n, cam.position);
+    f->p[3].n = Vector3Normalize(Vector3Subtract(Vector3Scale(F, halfH), R));
+    f->p[3].d = -Vector3DotProduct(f->p[3].n, cam.position);
+    f->p[4].n = Vector3Normalize(Vector3Add(U, Vector3Scale(F, halfV)));
+    f->p[4].d = -Vector3DotProduct(f->p[4].n, cam.position);
+    f->p[5].n = Vector3Normalize(Vector3Subtract(Vector3Scale(F, halfV), U));
+    f->p[5].d = -Vector3DotProduct(f->p[5].n, cam.position);
+}
+
+static bool Cull_Box(const CullFrustum* f, Vector3 center, Vector3 half) {
+    if (!f) return true;
+    for (int i = 0; i < 6; i++) {
+        float r = fabsf(f->p[i].n.x)*half.x +
+                  fabsf(f->p[i].n.y)*half.y +
+                  fabsf(f->p[i].n.z)*half.z;
+        if (Vector3DotProduct(f->p[i].n, center) + f->p[i].d < -r)
+            return false;
+    }
+    return true;
+}
+
+static bool Cull_Sphere(const CullFrustum* f, Vector3 center, float radius) {
+    if (!f) return true;
+    for (int i = 0; i < 6; i++) {
+        if (Vector3DotProduct(f->p[i].n, center) + f->p[i].d < -radius)
+            return false;
+    }
+    return true;
+}
+
 static void DrawClassicProps(const WorldMap* map, float time, Vector3 camPos) {
     (void)camPos;
     // roads as thin opaque boxes (no z-fight)
@@ -2483,7 +2550,7 @@ static float Hash01(uint32_t x) {
 // Pavement hierarchy for random maps: block pads and curb rings first, then
 // asphalt roads, then lane paint. All geometry is opaque and sits a few
 // millimetres above the previous layer, so there is no coplanar flicker.
-static void DrawCityGround(const WorldMap* map) {
+static void DrawCityGround(const WorldMap* map, const CullFrustum* cull) {
     if (map->cityCols <= 0) return;
     const float L = map->limit;
     const float bh = map->cityBlockHalf;
@@ -2498,6 +2565,8 @@ static void DrawCityGround(const WorldMap* map) {
         for (int gx = 0; gx < grid; gx++) {
             float cx = map->cityCoords[gx];
             float cz = map->cityCoords[gz];
+            if (!Cull_Box(cull, (Vector3){ cx, 0.02f, cz },
+                          (Vector3){ bh + 0.2f, 0.10f, bh + 0.2f })) continue;
             int kind = map->siteKinds[gz * grid + gx];
             Color pad = (kind == 5 || kind == 8 || kind == 10) ? (Color){ 89, 119, 81, 255 }
                        : (kind == 6) ? (Color){ 153, 140, 118, 255 }
@@ -2536,14 +2605,20 @@ static void DrawCityGround(const WorldMap* map) {
             for (int k = 0; k < rn; k++) {
                 if (fabsf(z - roads[k]) < map->cityRoadHalf + 2.0f) { near = true; break; }
             }
-            if (!near) DrawCube((Vector3){ roads[i], 0.040f, z }, 0.16f, 0.012f, 3.0f, dash);
+            if (!near) {
+                if (Cull_Sphere(cull, (Vector3){ roads[i], 0.04f, z }, 2.0f))
+                    DrawCube((Vector3){ roads[i], 0.040f, z }, 0.16f, 0.012f, 3.0f, dash);
+            }
         }
         for (float x = -L + 12.0f; x <= L - 12.0f; x += 12.0f) {
             bool near = false;
             for (int k = 0; k < rn; k++) {
                 if (fabsf(x - roads[k]) < map->cityRoadHalf + 2.0f) { near = true; break; }
             }
-            if (!near) DrawCube((Vector3){ x, 0.040f, roads[i] }, 3.0f, 0.012f, 0.16f, dash);
+            if (!near) {
+                if (Cull_Sphere(cull, (Vector3){ x, 0.04f, roads[i] }, 2.0f))
+                    DrawCube((Vector3){ x, 0.040f, roads[i] }, 3.0f, 0.012f, 0.16f, dash);
+            }
         }
     }
     // Zebra crossings on every internal intersection. These are paint only:
@@ -2553,6 +2628,7 @@ static void DrawCityGround(const WorldMap* map) {
     for (int a = 0; a < rn; a++) {
         for (int b = 0; b < rn; b++) {
             float ix = roads[a], iz = roads[b];
+            if (!Cull_Sphere(cull, (Vector3){ ix, 0.05f, iz }, zebraOff + 4.0f)) continue;
             for (int side = -1; side <= 1; side += 2) {
                 float z0 = iz + (float)side * zebraOff;
                 float x0 = ix + (float)side * zebraOff;
@@ -2567,13 +2643,14 @@ static void DrawCityGround(const WorldMap* map) {
     }
 }
 
-static void DrawRandomGroundPatches(const WorldMap* map) {
+static void DrawRandomGroundPatches(const WorldMap* map, const CullFrustum* cull) {
     float range = map->limit * 0.78f;
     for (int i = 0; i < 6; i++) {
         float x = (Hash01(map->seed + (uint32_t)i * 977u) * 2.0f - 1.0f) * range;
         float z = (Hash01(map->seed + (uint32_t)i * 1597u + 31u) * 2.0f - 1.0f) * range;
         float w = 18.0f + Hash01(map->seed + (uint32_t)i * 71u) * 38.0f;
         float h = 14.0f + Hash01(map->seed + (uint32_t)i * 131u) * 30.0f;
+        if (!Cull_Sphere(cull, (Vector3){ x, 0.0f, z }, fmaxf(w, h) * 0.75f)) continue;
         Color c = (i & 1) ? (Color){ 168, 148, 112, 255 } : (Color){ 172, 160, 118, 255 };
         DrawPlane((Vector3){ x, -0.012f - (float)i * 0.0002f, z }, (Vector2){ w, h }, c);
     }
@@ -2644,19 +2721,20 @@ static void DrawRandomProps(const WorldMap* map, float time, Vector3 camPos) {
     (void)L;
 }
 
-void World_DrawLit(const WorldMap* map, float time, Vector3 camPos) {
+void World_DrawLit(const WorldMap* map, float time, Camera3D cam) {
     if (!map) return;
-    // Opaque ground first. NOTE: DrawGrid draws at y=0, so ground must sit
-    // BELOW it (y=-0.02) or the two coplanar surfaces z-fight and flicker
-    // whenever the camera moves.
-    float gs = map->groundSize;
-    DrawPlane((Vector3){ 0, -0.02f, 0 }, (Vector2){ gs, gs },
-              (Color){ 178, 160, 122, 255 });
+    Vector3 camPos = cam.position;
+    CullFrustum cull;
+    Cull_Build(&cull, cam);
+    // Props are drawn unculled, in their original order. raylib's cylinders
+    // emit no normals and inherit the last one, so skipping a lamp/tree would
+    // change the shading of every cylinder after it. Buildings and windows are
+    // the expensive geometry and keep their frustum cull.
+    //
+    // The flat ground goes last: drawn first it would shade every pixel under
+    // a building before the building overwrites it, and on the ray-traced
+    // lighting path that means a full screen of shadow rays thrown away.
     if (map->mode == WORLD_CLASSIC) {
-        // Large soft variation (few big quads = no moire shimmer)
-        DrawPlane((Vector3){ -20, -0.012f, -10 }, (Vector2){ 34, 24 }, (Color){ 168, 148, 112, 255 });
-        DrawPlane((Vector3){ 22, -0.012f, 18 }, (Vector2){ 28, 22 }, (Color){ 172, 160, 118, 255 });
-        DrawPlane((Vector3){ 5, -0.011f, -30 }, (Vector2){ 42, 17 }, (Color){ 165, 148, 112, 255 });
         DrawClassicProps(map, time, camPos);
         static bool init = false;
         static Vector3 peb[110];
@@ -2673,11 +2751,49 @@ void World_DrawLit(const WorldMap* map, float time, Vector3 camPos) {
             DrawCubeV(peb[i], (Vector3){ pebS[i], 0.07f, pebS[i] }, (Color){ 122, 107, 87, 255 });
         }
     } else {
-        DrawRandomGroundPatches(map);
-        DrawCityGround(map);
+        // Match the normal state the original order left before the props:
+        // city ground ends on a DrawCube (-X), patches-only maps end on a
+        // DrawPlane (+Y). The first lamps are cylinders and inherit it.
+        if (map->cityCols > 0) rlNormal3f(-1.0f, 0.0f, 0.0f);
+        else rlNormal3f(0.0f, 1.0f, 0.0f);
         DrawRandomProps(map, time, camPos);
     }
-    for (int i = 0; i < map->boxCount; i++) DrawBoxEnhanced(map->boxes[i], camPos);
+    // Layout order is preserved on purpose: reordering neighbouring wall
+    // panels changes which face wins a sub-pixel depth tie and draws bright
+    // one-pixel seams along shared edges. Culling already removes most of the
+    // hidden geometry, so keep the exact original rasterisation order.
+    for (int i = 0; i < map->boxCount; i++) {
+        const Box* b = &map->boxes[i];
+        if (!Cull_Box(&cull, b->center, b->halfExtents)) continue;
+        DrawBoxEnhanced(*b, camPos);
+    }
+
+    // Flat ground last. NOTE: DrawGrid draws at y=0, so ground must sit BELOW
+    // it (y=-0.02) or the two coplanar surfaces z-fight and flicker whenever
+    // the camera moves.
+    float gs = map->groundSize;
+    DrawPlane((Vector3){ 0, -0.02f, 0 }, (Vector2){ gs, gs },
+              (Color){ 178, 160, 122, 255 });
+    if (map->mode == WORLD_CLASSIC) {
+        // Large soft variation (few big quads = no moire shimmer)
+        DrawPlane((Vector3){ -20, -0.012f, -10 }, (Vector2){ 34, 24 }, (Color){ 168, 148, 112, 255 });
+        DrawPlane((Vector3){ 22, -0.012f, 18 }, (Vector2){ 28, 22 }, (Color){ 172, 160, 118, 255 });
+        DrawPlane((Vector3){ 5, -0.011f, -30 }, (Vector2){ 42, 17 }, (Color){ 165, 148, 112, 255 });
+    } else {
+        // Patches sit below the painted city slabs, so the order inside this
+        // group is unchanged; only the group moved behind the buildings.
+        DrawRandomGroundPatches(map, &cull);
+        DrawCityGround(map, &cull);
+    }
+
+    // raylib's DrawCylinder emits no vertex normals, so every lit cylinder
+    // (barrels, lamp posts, actor limbs) inherits whatever normal was set
+    // last. The old order drew the ground before the boxes, so all post-world
+    // draws inherited DrawCube's final left-face normal (-X). The ground group
+    // above ends on a DrawPlane (+Y); restore the old state or the +Y normal
+    // leaks into the barrels and turns their flat v5 shading into a bright
+    // top-lit stripe. This is a state restore, not a lighting change.
+    rlNormal3f(-1.0f, 0.0f, 0.0f);
 }
 
 // Grid lines carry no reliable normals: keep them on the default shader.
