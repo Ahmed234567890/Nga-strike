@@ -298,11 +298,31 @@ void Enemy_SetActiveAll(Enemy* enemies, int count, bool active) {
 void Enemy_SetActiveCount(Enemy* enemies, int count, int activeCount, bool active) {
     if (activeCount < 0) activeCount = 0;
     if (activeCount > count) activeCount = count;
-    Enemy_SetActiveAll(enemies, count, active);
-    for (int i = activeCount; i < count; i++) {
-        enemies[i].alive = false;
-        enemies[i].health = 0;
-        enemies[i].respawnTimer = 1e9f;
+    if (!active) {
+        Enemy_SetActiveAll(enemies, count, false);
+        for (int i = activeCount; i < count; i++) {
+            enemies[i].alive = false;
+            enemies[i].health = 0;
+            enemies[i].respawnTimer = 1e9f;
+        }
+        return;
+    }
+    // Re-enabling / raising the cap must not reset the squad that is already
+    // fighting. Only slots that were parked (AI off or above the previous cap)
+    // get a fresh stagger timer; live bots and normal death timers are kept.
+    for (int i = 0; i < count; i++) {
+        Enemy* e = &enemies[i];
+        if (i >= activeCount) {
+            e->alive = false;
+            e->health = 0;
+            e->deathTimer = 0;
+            e->respawnTimer = 1e9f;
+            continue;
+        }
+        if (!e->alive && e->health <= 0.0f && e->deathTimer <= 0.0f &&
+            (e->respawnTimer <= 0.0f || e->respawnTimer >= 1e9f)) {
+            e->respawnTimer = 0.6f + 0.55f * (float)i;
+        }
     }
 }
 

@@ -148,10 +148,45 @@ static void TestOpenFieldKeepsLocalSteering(void) {
            Vector3Distance(e.position, start));
 }
 
+static void TestActiveCountTransitions(void) {
+    static Enemy e[6];
+    Enemy_InitAll(e, 6, NULL, 0);
+
+    // Lower the cap: slots above it are parked, the rest keep fighting.
+    Enemy_SetActiveCount(e, 6, 4, true);
+    CHECK(e[0].alive && e[3].alive, "lowering the cap killed active bots");
+    CHECK(!e[4].alive && e[4].respawnTimer >= 1e9f,
+          "slot above the cap was not parked");
+
+    // Raise it again: existing bots must survive untouched; only the new
+    // slots trickle back in.
+    e[0].position = (Vector3){ 123.0f, 0.9f, 456.0f };
+    e[0].health = 77.0f;
+    Enemy_SetActiveCount(e, 6, 6, true);
+    CHECK(e[0].alive && fabsf(e[0].health - 77.0f) < 0.01f &&
+          e[0].position.x == 123.0f,
+          "raising the cap reset an active bot");
+    CHECK(!e[4].alive && e[4].respawnTimer > 0.0f && e[4].respawnTimer < 10.0f,
+          "newly enabled slot did not get a stagger timer (%.2f)",
+          e[4].respawnTimer);
+
+    // AI off/on: active slots get staggered, extra slots stay parked.
+    Enemy_SetActiveCount(e, 6, 3, false);
+    CHECK(!e[0].alive && e[0].respawnTimer <= 0.0f,
+          "AI off should clear the active timer");
+    CHECK(e[5].respawnTimer >= 1e9f, "AI off should park extra slots");
+    Enemy_SetActiveCount(e, 6, 3, true);
+    CHECK(!e[0].alive && e[0].respawnTimer > 0.0f && e[0].respawnTimer < 10.0f,
+          "AI on should stagger active slots (%.2f)", e[0].respawnTimer);
+    CHECK(e[3].respawnTimer >= 1e9f, "AI on revived a slot above the cap");
+    printf("test_enemy_nav: bot cap preserves active squad and parks extras\n");
+}
+
 int main(void) {
     SetTraceLogCallback(CaptureLog);
     TestStuckInDeadEnd();
     TestOpenFieldKeepsLocalSteering();
+    TestActiveCountTransitions();
     if (failures) {
         fprintf(stderr, "test_enemy_nav: %d failure(s)\n", failures);
         return 1;
