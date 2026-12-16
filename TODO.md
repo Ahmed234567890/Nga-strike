@@ -204,6 +204,33 @@
 - [x] Verified both builds launch; `nga_strike_mj` logs the live model with 92
       Classic boxes and runs without physics errors
 
+## Rich Tabbed Settings ✅ DONE (2026-12-16, `a254cf6`)
+- [x] Split the pause menu into VIDEO / AUDIO / GAMEPLAY / MATCH pages plus the
+      existing solo CHEATS page, with per-page selection, contextual help,
+      keyboard/mouse navigation and live application
+- [x] Persisted 33 new options in `nga.cfg`: FPS cap, configurable MSAA,
+      lamp shadows, fog density, exposure/contrast/saturation, crosshair style,
+      FPS counter, view/screen gates, HUD/feedback switches, SFX gain and
+      per-category mutes, invert Y, ADS/sprint hold-or-toggle, ADS sensitivity
+      and bot count
+- [x] Routed every one-shot sound path through category gates and multiplied
+      per-sound volumes by the SFX gain; added `Audio_PlayEnemyDie`
+- [x] Added `Shadow_SetGrade` / `Shadow_SetLampShadows` and the `lampShadowOn`
+      shader uniform; fog presets scale the map-size baseline; grade defaults
+      still use the historical 1.03/1.08/1.06 constants
+- [x] Added host/solo-authoritative `Game_SetBotCount` and
+      `Enemy_SetActiveCount`; `Enemy_UpdateAll` now ticks only active slots and
+      parked slots never respawn
+- [x] Fixed held-key auto-repeat flipping toggles multiple times (found when
+      one AI-toggle hold logged on/off/on/off on the 2–5 FPS software-GL box):
+      only continuous sliders repeat; the cheats page repeat path was fixed too
+- [x] Extended `tests/test_settings` with the new defaults, full round-trip and
+      out-of-range sanitising; `ninja check` / `ninja check-mj` pass
+- [x] Verified live: crosshair/viewmodel/brightness/fog density/lamp shadows/
+      bot count changes, dense-fog visual delta, real `nga.cfg` round-trip,
+      single-player Esc pause/resume, and a two-instance host/join session with
+      AI on, bot cap 6→2, client `HOST` locks and no peer timeouts
+
 ## Ray-traced Shadows v5 ✅ DONE (2026-12-16)
 - [x] Replaced the v4 PCSS sun map and 12 baked lamp cube atlases with MC's
       per-pixel AABB visibility test: 2×128 RGBA32F blocker texture, sun rays
@@ -370,6 +397,14 @@
       both regression suites pass
 
 ## Open Items
+- [ ] **Real-GPU validation of the visual settings** — brightness/contrast/
+      saturation, fog density presets, lamp-shadow off and the new FPS cap were
+      exercised under Xephyr/llvmpipe only. Measure the frame cost of ULTRA +
+      lamp shadows + dense fog on a GPU, and tune the grade/fog preset ranges
+      against real displays
+- [ ] **Settings reset/presets** — there is no in-menu reset-all or named
+      preset yet; deleting `nga.cfg` resets everything. Consider per-page
+      restore-to-defaults or a small preset list
 - [ ] **Actor lamp shadows are solid box silhouettes** — when a lamp is
       directly behind the local player the 1.9 m body box can cover the whole
       foreground pool. Splitting the silhouette into torso/head/legs boxes or

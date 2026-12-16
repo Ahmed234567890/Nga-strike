@@ -6,6 +6,70 @@ Documentation rules live in [`AGENTS.md`](AGENTS.md).
 
 ## 2026-12-16
 
+### Rich tabbed settings menu (all options live) — `a254cf6`
+
+- **Pause menu rebuilt into five pages.** The old two-column board is now
+  `VIDEO`, `AUDIO`, `GAMEPLAY`, `MATCH` and the existing solo `CHEATS` page.
+  Each page keeps its own selection, has a contextual help line and can be
+  driven by keyboard (`Tab` / `1`-`4`, arrows/WASD, `Enter`) or mouse. The
+  header still shows FPS/frame time and the live map/box count/seed. All 48
+  rows are functional; nothing is a display-only placeholder.
+- **VIDEO:** resolution, fullscreen, VSYNC, FPS limit (uncapped/30/60/120/144/
+  240), 4x MSAA (persisted, applies on restart), shadow quality, independent
+  lamp-shadow toggle, point lights, distance fog, fog density (light/normal/
+  dense), FOV, brightness/contrast/saturation (80-120% around the historical
+  grade), crosshair style (cross/dot/circle/off) and the FPS counter.
+- **AUDIO:** master volume, separate SFX gain, and independent footsteps,
+  weapon, hit, enemy, explosion and pickup switches. Every one-shot path was
+  routed through the gates: player/remote/enemy gunfire, enemy and player
+  reloads, hitmarker/headshot/helmet pings, enemy hurt/death, explosions and
+  pickups. Master volume remains the final output stage.
+- **GAMEPLAY:** sensitivity, ADS sensitivity multiplier (50-150%), invert Y,
+  hold/toggle ADS, hold/toggle sprint (aiming cancels sprint and sprinting
+  cancels ADS), weapon bob, weapon sway, camera shake, viewmodel, hit markers,
+  damage numbers, damage indicators, headshot banner, edge vignette, blast
+  screen flash and kill feed.
+- **MATCH:** staged world selection, `NEW MAP` (two-press confirmation),
+  `COPY MAP SEED`, AI bot count (2-6), AI on/off, bot infighting, resume and
+  quit. Bot count is host/solo authority: `Enemy_SetActiveCount` parks slots
+  above the cap with an infinite respawn timer, `Enemy_UpdateAll` only ticks
+  active slots, and raising the cap revives only the newly included slots.
+  Clients continue to see `HOST` / `HOST ONLY` for host-owned rows.
+- **Defaults preserve the previous look and feel.** Fixed 4x MSAA, ULTRA
+  shadows with lamp rays, normal fog, 100% grade, cross crosshair, FPS counter,
+  bob/sway/shake/viewmodel, all feedback and sound categories on, hold
+  ADS/sprint, 100% ADS sensitivity, 6 bots. Existing `nga.cfg` files without
+  the new keys load the same defaults; unknown keys are ignored and every value
+  is sanitised (including bad FPS limits, grades, crosshair, ADS/sprint modes
+  and bot counts).
+- **Renderer/audio plumbing:** `Shadow_SetGrade` uploads exposure/contrast/
+  saturation live, a `lampShadowOn` shader uniform can drop lamp visibility rays
+  while keeping the lamps lit, and `Shadow_SetLampShadows` changes it at
+  runtime. `Game_ApplyRenderSettings` also applies the fog preset around the
+  map-size baseline; `Game_ApplyAudioSettings` copies the mixer switches and
+  recalculates per-sound volumes. `main.c` now builds the MSAA flag and FPS cap
+  from the loaded config.
+- **Bug found and fixed during verification:** holding Left/Right triggered
+  the OS key-repeat, so a toggle could flip several times in one hold. On the
+  software-GL test box (2-5 FPS) holding Right on `AI ENEMIES` logged
+  on/off/on/off instead of one change. Toggles, enums and buttons now change
+  only on the initial press; only continuous sliders (volume/SFX/FOV/
+  sensitivity/ADS sensitivity/grade) accept auto-repeat. The cheats page had the
+  same repeat path and was fixed too.
+- **Verification:** `ninja`, `ninja nga_strike_debug`, `ninja nga_strike_mj`,
+  `ninja check` and `ninja check-mj` pass; `tests/test_settings` covers the new
+  defaults, a full save/load round-trip (including `sfxvolume` and all 33 new
+  keys) and sanitising of out-of-range values. Live Xephyr checks changed
+  crosshair, viewmodel, brightness, fog density, lamp shadows and bot count and
+  confirmed dense fog visibly shortens the falloff. A real `nga.cfg` written by
+  the menu contained every new key and reloaded correctly; the user's config was
+  restored afterwards. Single-player `Esc` still pauses/resumes. A two-instance
+  host/join session connected, the host toggled AI on (6 bots) and reduced the
+  cap to 2 (logged), the client showed host-owned rows as `HOST`, both menus
+  opened/closed without pausing the world, and no peer timeouts appeared.
+  Temporary screenshots were removed. XTest keys must be held for >1 s at
+  software-GL frame rates.
+
 ### Shadow/world performance pass (zero visual change)
 
 - **Replaced the shader's linear blocker loop with a per-frame SAH BVH**

@@ -16,6 +16,7 @@ Play solo against AI enemies, or jump into a LAN match with up to 4 players — 
 - **Movement** — sprint, jump, aim-down-sights with per-weapon world FOV and sensitivity, and a spawn shield after respawning. The first-person gun keeps its own fixed FOV, so the ADS world zoom does not balloon the model.
 - **Rendering** — a forward lit lighting engine (off / low / high / ultra) with **per-pixel ray-traced shadows**: the sun traces MC-style jittered rays through nearby world AABBs (two within 46 m, one farther out), and every barrel lamp, street lamp and accent flood traces one ray against the same blockers. There are no shadow maps or cube atlases. Collision boxes, Classic tree canopies, barrels, enemies, remote players, ragdolls and the local player body are uploaded each frame; the barrel that owns a lamp is skipped so its own lid cannot swallow the pool. The engine also has GGX specular, hemisphere ambient, contact AO, height/distance fog and filmic tone mapping. Also particles, tracers, bullet decals, layered barrel explosions and fully modelled first-person viewmodels with articulated hands, slide/bolt/reload/switch animation. The sky sun and its glow track the traced sun, so the visible sun always matches the shadows. Bots outside the view frustum are culled and distant bots use a cheaper model.
 - **HUD** — a top-left match strip (kills, score, timer and the live map name), a bottom-left vitals panel with a 16-segment health bar, wound state and spawn-shield countdown, and a bottom-right weapon block with ammo-state slot tabs, a large magazine/reserve readout, magazine bar and staged reload progress. Hitmarkers, headshot banners and directional damage indicators sit on top.
+- **Deep settings** — a tabbed VIDEO/AUDIO/GAMEPLAY/MATCH menu with frame cap, MSAA, lamp shadows, fog density, brightness/contrast/saturation, crosshair styles, SFX gain and per-category mutes, hold-or-toggle ADS/sprint, ADS sensitivity, view bob/sway/shake/viewmodel gates, HUD/feedback switches and a 2–6 bot count. Everything applies live except MSAA, which needs a restart; all defaults keep the original look and feel.
 
 ## Maps
 
@@ -129,7 +130,7 @@ Up to **4 players** over a single UDP port (default **7777**), using a host-auth
 - The **host** runs the world simulation (enemies, barrels, pickups) and relays events; clients send their player state at 30 Hz and render everyone and everything else from host snapshots (20 Hz). The host also owns the current map mode, seed and world epoch; it sends a layout hash so clients rebuild the same deterministic city, verify it and follow live remaps.
 - **Co-op and PvP in one mode** — everyone fights the same AI enemies, and players can damage each other. Watch your fire.
 - **Optional bot infighting** — turn on **BOTS FIGHT EACH OTHER** and bots treat other bots as valid targets and damage them too. They still pick the nearest visible target, so a close player can remain the focus. Host-controlled in multiplayer.
-- **Live settings menu** — `Esc` opens a two-column settings board during a match without pausing: `SYSTEM` on the left, `MATCH` on the right, with a header showing FPS/frame time and the live map name, box count or seed. The host keeps simulating, clients keep sending state, and snapshots keep flowing. Your character stands idle (and can still be shot) while it is open. On a client, **AI ENEMIES** and **BOTS FIGHT EACH OTHER** are host-controlled and shown as `HOST`; **NEW MAP** shows `HOST ONLY`.
+- **Live settings menu** — `Esc` opens the tabbed VIDEO/AUDIO/GAMEPLAY/MATCH board during a match without pausing. The header shows FPS/frame time and the live map name, box count or seed. The host keeps simulating, clients keep sending state, and snapshots keep flowing; your character stands idle (and can still be shot) while it is open. Local video/audio/HUD changes apply immediately on both sides. On a client, **WORLD (NEXT MAP)**, **AI BOT COUNT**, **AI ENEMIES** and **BOTS FIGHT EACH OTHER** are host-controlled and shown as `HOST`; **NEW MAP** shows `HOST ONLY`.
 - **Host-controlled world changes** — `NEW MAP` resets the round for everyone and generates a fresh seed. Clients apply the new seed/epoch and keep their connection. Late joiners and reconnecting players receive the host's current live world, not the map from their own `nga.cfg`.
 - Kill feed, scoreboard, name tags, and per-player colors keep the match readable.
 - Dead players respawn after 3 seconds with a brief spawn shield, at a spawn point that isn't occupied.
@@ -195,6 +196,10 @@ Running with no flags starts single-player, exactly as before.
 | `R` | Reload |
 | `1` `2` `3` / Mouse wheel | Switch weapon |
 | `Esc` | Settings menu (single-player pauses the world; multiplayer keeps it running) |
+| `Tab` / `1`-`4` | Switch settings pages (VIDEO / AUDIO / GAMEPLAY / MATCH) |
+| `↑` `↓` / `W` `S` | Select a settings row |
+| `←` `→` / `A` `D` | Change a value or toggle (toggles act once per press; hold only for sliders) |
+| `Enter` | Activate a button or toggle the selected row |
 | `C` | Cheats page in the pause menu (solo only) |
 | `F6` | Toggle sun shadows (sun/ambient/point lighting stays on) |
 | `F11` | Toggle fullscreen |
@@ -384,31 +389,54 @@ starts.
 
 ## Settings
 
-Settings are stored in `nga.cfg` next to the game and saved whenever you change a persisted setting in the pause menu (`Esc`). The menu is split into a `SYSTEM` column (resolution, fullscreen, VSYNC, shadows, FOV, sensitivity, volume, lights) and a `MATCH` column (fog, world selection, map actions, AI, resume/quit); its header shows the current map and either its box count (Classic) or seed (random). Delete the file to reset to defaults.
+Settings are stored in `nga.cfg` next to the game and saved whenever a persisted choice changes in the pause menu (`Esc`). The menu has five tabs:
 
-| Setting | Values |
+- **VIDEO** — resolution, fullscreen, VSYNC, FPS limit, 4× MSAA, shadow quality, lamp shadows, point lights, distance fog, fog density, FOV, brightness/contrast/saturation, crosshair style and the FPS counter.
+- **AUDIO** — master volume, separate SFX gain, and independent footstep, weapon, hit, enemy, explosion and pickup switches.
+- **GAMEPLAY** — sensitivity, ADS sensitivity, invert Y, hold/toggle ADS, hold/toggle sprint, weapon bob, weapon sway, camera shake, viewmodel, hit markers, damage numbers, damage indicators, headshot banner, edge vignette, blast flash and kill feed.
+- **MATCH** — staged world selection, `NEW MAP`, `COPY MAP SEED`, AI bot count, AI on/off, bot infighting, resume and quit.
+- **CHEATS** — the solo-only sandbox page (see below).
+
+`Tab` or `1`–`4` switches pages, `↑`/`↓` selects a row, `←`/`→` changes it and `Enter` activates buttons/toggles. Clicking the left or right half of a row also changes it. Continuous sliders accept held-key auto-repeat; toggles, enums and buttons change exactly once per press. Changes are applied live (fog density, grade and lamp shadows update the running world immediately); **ANTI-ALIASING** is the only restart-only option. The header shows FPS/frame time and the live map name plus box count (Classic) or seed (random). In multiplayer the host owns the **MATCH** authority rows; clients see `HOST` or `HOST ONLY`.
+
+| Setting | Values / notes |
 | --- | --- |
 | Resolution | 1280×720, 1600×900, 1920×1080, 2560×1440 |
 | Fullscreen | on / off |
 | VSYNC | on / off (uncapped when off) |
+| FPS limit | UNCAPPED / 30 / 60 / 120 / 144 / 240 |
+| Anti-aliasing | 4× MSAA on/off; applied on the next launch |
 | Shadows | off / low (1 ray, 16 blockers) / high (2 rays, 64) / ultra (2 rays, 128) |
-| Field of View | 50–110 (world FOV; the viewmodel keeps a fixed 62°) |
-| Sensitivity | 0.0005–0.02 |
-| Volume | 0–1 |
+| Lamp shadows | on / off — off keeps the lamps lit but drops their visibility rays (sun rays are controlled by **Shadows**) |
 | Point Lights | on / off |
 | Distance Fog | on / off |
-| World (Next Map) | CLASSIC / RANDOM 100 / RANDOM 256 — staged until the next **NEW MAP**; shows `(PENDING)` when it differs from the live map; clients show the live host world |
-| New Map (Regenerate) | Generates a new seeded layout after a second confirmation press; single-player/host only and resets the round |
+| Fog density | LIGHT / NORMAL / DENSE; scales the map-size falloff around the historical normal value |
+| Field of View | 50–110 (world FOV; the viewmodel keeps a fixed 62°) |
+| Brightness / Contrast / Saturation | 80–120%; 100% is the reference grade (exposure 1.03, contrast 1.08, saturation 1.06) |
+| Crosshair | CROSS / DOT / CIRCLE / OFF |
+| FPS counter | on / off |
+| Master volume | 0–100%; the pause menu ducks it to 25% |
+| SFX volume | 0–100% gain for one-shots; master volume remains the final stage |
+| Sound categories | Footsteps, Weapon, Hit, Enemy, Explosion and Pickup on/off |
+| Sensitivity | 0.0005–0.02 |
+| ADS sensitivity | 50–150% extra multiplier on top of each weapon's ADS sensitivity |
+| Invert Look Y | on / off |
+| ADS mode | HOLD (right mouse) / TOGGLE (click once) |
+| Sprint mode | HOLD (Shift) / TOGGLE (tap once); aiming cancels sprint and sprinting cancels ADS |
+| Weapon bob / Sway / Camera shake | on / off |
+| Viewmodel | on / off — hides the first-person weapon and hands (legs remain) |
+| Hit markers / Damage numbers / Damage indicators | on / off |
+| Headshot banner / Edge vignette / Explosion flash / Kill feed | on / off |
+| World (Next Map) | CLASSIC / RANDOM 100 / RANDOM 256 — staged until the next **NEW MAP**; shows `(PENDING)` when it differs from the live map; clients show `HOST` |
+| New Map (Regenerate) | Generates a new seeded layout after a second confirmation press; solo/host only and resets the round |
 | Copy Map Seed | Copies the live random map's seed to the clipboard; Classic shows `COPY MAP SEED - CLASSIC` |
+| AI bot count | 2–6; extra slots are parked and do not respawn until the cap is raised again; solo/host only |
 | AI Enemies | on / off — off despawns every bot and stops spawning; on brings them back gradually |
 | Bots Fight Each Other | on / off — when on, bots also target and damage each other (nearest visible target still wins); host-controlled in multiplayer |
 
-`world` in `nga.cfg` uses `0` for CLASSIC, `1` for RANDOM 100 and `2` for
-RANDOM 256. `worldseed` is the seed used by the current random map; editing
-either file by hand is optional. Changing **WORLD (NEXT MAP)** alone does not
-write the file — only **NEW MAP** saves the new active mode/seed, so quitting
-with a pending selection restores the previous map. Use the menu so validation
-and client sync run normally.
+All new options default to the pre-menu behavior: fixed 4× MSAA, ULTRA shadows with lamp rays, normal fog, 100% grade, cross crosshair, FPS counter, bob/sway/shake/viewmodel on, every feedback/sound category on, hold ADS/sprint, 100% ADS sensitivity and 6 bots.
+
+`world` in `nga.cfg` uses `0` for CLASSIC, `1` for RANDOM 100 and `2` for RANDOM 256. `worldseed` is the seed used by the current random map; editing either file by hand is optional. Changing **WORLD (NEXT MAP)** alone does not write the file — only **NEW MAP** saves the new active mode/seed, so quitting with a pending selection restores the previous map. The other keys use the lower-case setting names (`fpslimit`, `msaa`, `lampshadows`, `fogdensity`, `exposure`, `contrast`, `saturation`, `crosshair`, `showfps`, `viewbob`, `camerashake`, `weaponsway`, `viewmodel`, `hitmarkers`, `damagenumbers`, `damageindicators`, `headshotbanner`, `lowhpvignette`, `screenflash`, `vignette`, `killfeed`, `sfxvolume`, `footstepsounds`, `weaponsounds`, `hitsounds`, `enemysounds`, `explosionsounds`, `pickupsounds`, `inverty`, `adsmode`, `adssens`, `sprintmode`, `botcount`); missing keys load their defaults and out-of-range values are sanitised. Delete the file to reset every setting. Use the menu so validation and client sync run normally.
 
 ## Project Layout
 
