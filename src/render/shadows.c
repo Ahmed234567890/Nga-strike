@@ -76,6 +76,7 @@ static const char* kLitFS =
 "uniform vec3 ambientGround;\n"
 "uniform vec3 camPos;\n"
 "uniform float shadowOn;\n"
+"uniform float lampShadowOn;\n"
 "uniform int shadowQuality;\n"
 "uniform sampler2D blockerTex;\n"
 "uniform int bvhNodes;\n"
@@ -263,7 +264,8 @@ static const char* kLitFS =
 "    float att = window/(1.0 + 0.45*d2);\n"
 "    float ndl = max(dot(N, L), 0.0);\n"
 "    float lsh = 1.0;\n"
-"    if (shadowOn > 0.5) lsh = lampVisibility(vWorldPos, N, lightPos[i]);\n"
+"    if (shadowOn > 0.5 && lampShadowOn > 0.5)\n"
+"      lsh = lampVisibility(vWorldPos, N, lightPos[i]);\n"
 "    vec3 radiance = lightColor[i]*att*lsh;\n"
 "    col += albedo*radiance*(0.14 + 0.86*ndl);\n"
 "    vec3 H = normalize(V + L);\n"
@@ -606,6 +608,10 @@ void Shadow_Init(ShadowMap* s) {
     s->fogMax = 0.78f;
     s->quality = SHADOW_QUAL_ULTRA;
     s->worldLimit = 50.0f;
+    s->lampShadows = true;
+    s->exposure = 1.03f;
+    s->contrast = 1.08f;
+    s->saturation = 1.06f;
     // Three-quarter key light from the south-west. The classic spawn faces
     // north, so the old north-east sun backlit every wall in view and cast
     // its shadows away from the camera. This angle lights the road-facing
@@ -631,6 +637,7 @@ void Shadow_Init(ShadowMap* s) {
     s->locAmbGnd = rlGetLocationUniform(s->litProg, "ambientGround");
     s->locCamPos = rlGetLocationUniform(s->litProg, "camPos");
     s->locShadowOn = rlGetLocationUniform(s->litProg, "shadowOn");
+    s->locLampShadowOn = rlGetLocationUniform(s->litProg, "lampShadowOn");
     s->locQuality = rlGetLocationUniform(s->litProg, "shadowQuality");
     s->locBlockerTex = rlGetLocationUniform(s->litProg, "blockerTex");
     s->locBvhNodes = rlGetLocationUniform(s->litProg, "bvhNodes");
@@ -687,7 +694,8 @@ void Shadow_Init(ShadowMap* s) {
     Vector3 ambGnd = { 0.27f, 0.24f, 0.21f };
     Vector3 fogCol = s->fogColor;
     float fogStart = s->fogStart, fogRange = s->fogRange, fogMax = s->fogMax;
-    float specK = 0.26f, rough = 0.42f, sat = 1.06f, con = 1.08f, exposure = 1.03f;
+    float specK = 0.26f, rough = 0.42f;
+    float sat = s->saturation, con = s->contrast, exposure = s->exposure;
     if (s->locSunDir >= 0) rlSetUniform(s->locSunDir, &sun, RL_SHADER_UNIFORM_VEC3, 1);
     // The shader used to rebuild this tangent frame for every fragment; it is
     // constant for the whole frame, so upload it once here.
@@ -744,6 +752,32 @@ void Shadow_SetQuality(ShadowMap* s, int quality) {
              s->enabled ? " - ray traced" : " - lighting only");
 }
 
+// World grade (exposure/contrast/saturation) and optional lamp occlusion.
+// Values are multipliers around 1.0; the defaults reproduce the historical
+// look exactly. The program is bound only while the uniforms are uploaded;
+// the values persist for every later lit draw.
+void Shadow_SetGrade(ShadowMap* s, float exposure, float contrast, float saturation) {
+    if (!s) return;
+    s->exposure = 1.03f * ClampF(exposure, 0.5f, 1.5f);
+    s->contrast = 1.08f * ClampF(contrast, 0.5f, 1.5f);
+    s->saturation = 1.06f * ClampF(saturation, 0.0f, 1.5f);
+    if (!s->available) return;
+    rlDrawRenderBatchActive();
+    rlEnableShader(s->litProg);
+    if (s->locExposure >= 0)
+        rlSetUniform(s->locExposure, &s->exposure, RL_SHADER_UNIFORM_FLOAT, 1);
+    if (s->locCon >= 0)
+        rlSetUniform(s->locCon, &s->contrast, RL_SHADER_UNIFORM_FLOAT, 1);
+    if (s->locSat >= 0)
+        rlSetUniform(s->locSat, &s->saturation, RL_SHADER_UNIFORM_FLOAT, 1);
+    rlDisableShader();
+    rlSetShader(rlGetShaderIdDefault(), rlGetShaderLocsDefault());
+}
+
+void Shadow_SetLampShadows(ShadowMap* s, bool on) {
+    if (s) s->lampShadows = on;
+}
+
 void Shadow_SetBlockers(ShadowMap* s, const ShadowBlocker* blockers, int count) {
     if (!s || !s->blockerTex) return;
     if (count < 0) count = 0;
@@ -768,6 +802,9 @@ void Shadow_ApplyLit(ShadowMap* s, Vector3 camPos, const PointLight* lights, int
     rlEnableShader(s->litProg);
     float shadowOn = (s->enabled) ? 1.0f : 0.0f;
     if (s->locShadowOn >= 0) rlSetUniform(s->locShadowOn, &shadowOn, RL_SHADER_UNIFORM_FLOAT, 1);
+    float lampShadowOn = (s->enabled && s->lampShadows) ? 1.0f : 0.0f;
+    if (s->locLampShadowOn >= 0)
+        rlSetUniform(s->locLampShadowOn, &lampShadowOn, RL_SHADER_UNIFORM_FLOAT, 1);
     int quality = s->enabled ? s->quality : 0;
     if (s->locQuality >= 0) rlSetUniform(s->locQuality, &quality, RL_SHADER_UNIFORM_INT, 1);
     // The caller already applied the quality cap (nearest 16/64/128). The BVH

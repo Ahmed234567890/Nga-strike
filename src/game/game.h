@@ -38,6 +38,8 @@ typedef struct {
     bool mousePrimed;    // first delta after cursor lock is ignored
     float adsBlend;
     bool adsActive;
+    bool adsToggleOn;    // ADS toggle mode state
+    bool sprintToggleOn; // sprint toggle mode state
     Vector2 sway;
     Vector2 bob;
     float bobTime;
@@ -115,6 +117,13 @@ void Game_Unload(Game* g);
 // Toggle the AI bots at runtime: off despawns every enemy and stops spawns,
 // on brings them back on staggered respawn timers.
 void Game_SetAIActive(Game* g, bool active);
+// Change the active bot cap (2..MAX_ENEMIES). Host/single-player only.
+void Game_SetBotCount(Game* g, int count);
+// Re-apply settings that live in the renderer: world grade, lamp shadows and
+// fog density. Safe to call while the pause menu is open.
+void Game_ApplyRenderSettings(Game* g);
+// Push the audio toggles / SFX gain from Settings into the mixer.
+void Game_ApplyAudioSettings(Game* g);
 
 // Rebuild the arena and reset the round. Used by NEW MAP (host/single-player)
 // and by clients when the host's map epoch changes.

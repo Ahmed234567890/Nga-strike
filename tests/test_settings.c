@@ -45,6 +45,22 @@ static void TestDefaults(void) {
     CHECK(s.aiEnabled && !s.infighting, "default ai/infighting");
     CHECK(s.worldMode == WORLD_CLASSIC, "default world %d", s.worldMode);
     CHECK(s.worldSeed == 1u, "default seed %u", s.worldSeed);
+    CHECK(s.fpsLimit == 0 && s.msaa && s.lampShadows,
+          "default fps/msaa/lamp shadows");
+    CHECK(s.fogDensity == 1 && s.exposure == 100 && s.contrast == 100 &&
+          s.saturation == 100, "default atmosphere/grade");
+    CHECK(s.crosshair == 0 && s.showFps && s.viewBob && s.cameraShake &&
+          s.weaponSway && s.viewmodel, "default video extras");
+    CHECK(s.hitMarkers && s.damageNumbers && s.damageIndicators &&
+          s.headshotBanner && s.lowHpVignette && s.screenFlash &&
+          s.vignette && s.killFeed, "default feedback toggles");
+    CHECK(fabsf(s.sfxVolume - 1.0f) < 1e-7f &&
+          s.footstepSounds && s.weaponSounds && s.hitSounds &&
+          s.enemySounds && s.explosionSounds && s.pickupSounds,
+          "default audio toggles");
+    CHECK(!s.invertY && s.adsMode == 0 && s.adsSens == 100 &&
+          s.sprintMode == 0 && s.botCount == MAX_ENEMIES,
+          "default controls/bot count");
 }
 
 static void TestRoundTrip(void) {
@@ -63,6 +79,39 @@ static void TestRoundTrip(void) {
     in.infighting = true;
     in.worldMode = WORLD_RANDOM_256;
     in.worldSeed = 4000000000u;
+    in.fpsLimit = 144;
+    in.msaa = false;
+    in.lampShadows = false;
+    in.fogDensity = 2;
+    in.exposure = 118;
+    in.contrast = 84;
+    in.saturation = 116;
+    in.crosshair = 2;
+    in.showFps = false;
+    in.viewBob = false;
+    in.cameraShake = false;
+    in.weaponSway = false;
+    in.viewmodel = false;
+    in.hitMarkers = false;
+    in.damageNumbers = false;
+    in.damageIndicators = false;
+    in.headshotBanner = false;
+    in.lowHpVignette = false;
+    in.screenFlash = false;
+    in.vignette = false;
+    in.killFeed = false;
+    in.sfxVolume = 0.425f;
+    in.footstepSounds = false;
+    in.weaponSounds = false;
+    in.hitSounds = false;
+    in.enemySounds = false;
+    in.explosionSounds = false;
+    in.pickupSounds = false;
+    in.invertY = true;
+    in.adsMode = 1;
+    in.adsSens = 135;
+    in.sprintMode = 1;
+    in.botCount = 3;
 
     Settings_Save(&in, kTestPath);
     Settings_Load(&out, kTestPath);
@@ -84,6 +133,34 @@ static void TestRoundTrip(void) {
     CHECK(out.worldMode == in.worldMode, "world round-trip");
     CHECK(out.worldSeed == in.worldSeed, "seed round-trip %u vs %u",
           out.worldSeed, in.worldSeed);
+    CHECK(out.fpsLimit == in.fpsLimit, "fps limit round-trip");
+    CHECK(out.msaa == in.msaa, "msaa round-trip");
+    CHECK(out.lampShadows == in.lampShadows, "lamp shadows round-trip");
+    CHECK(out.fogDensity == in.fogDensity, "fog density round-trip");
+    CHECK(out.exposure == in.exposure && out.contrast == in.contrast &&
+          out.saturation == in.saturation, "grade round-trip");
+    CHECK(out.crosshair == in.crosshair && out.showFps == in.showFps &&
+          out.viewBob == in.viewBob && out.cameraShake == in.cameraShake &&
+          out.weaponSway == in.weaponSway && out.viewmodel == in.viewmodel,
+          "video extras round-trip");
+    CHECK(out.hitMarkers == in.hitMarkers &&
+          out.damageNumbers == in.damageNumbers &&
+          out.damageIndicators == in.damageIndicators &&
+          out.headshotBanner == in.headshotBanner &&
+          out.lowHpVignette == in.lowHpVignette &&
+          out.screenFlash == in.screenFlash && out.vignette == in.vignette &&
+          out.killFeed == in.killFeed, "feedback round-trip");
+    CHECK(fabsf(out.sfxVolume - in.sfxVolume) < 1e-3f,
+          "sfx volume round-trip %.4f vs %.4f", out.sfxVolume, in.sfxVolume);
+    CHECK(out.footstepSounds == in.footstepSounds &&
+          out.weaponSounds == in.weaponSounds &&
+          out.hitSounds == in.hitSounds &&
+          out.enemySounds == in.enemySounds &&
+          out.explosionSounds == in.explosionSounds &&
+          out.pickupSounds == in.pickupSounds, "audio toggles round-trip");
+    CHECK(out.invertY == in.invertY && out.adsMode == in.adsMode &&
+          out.adsSens == in.adsSens && out.sprintMode == in.sprintMode &&
+          out.botCount == in.botCount, "controls round-trip");
 }
 
 static void TestMissingAndEmpty(void) {
@@ -116,6 +193,17 @@ static void TestSanitize(void) {
               "infighting 1\n"
               "world 7\n"
               "worldseed 0\n"
+              "fpslimit 59\n"
+              "fogdensity 9\n"
+              "exposure 10\n"
+              "contrast 999\n"
+              "saturation -5\n"
+              "crosshair 8\n"
+              "sfxvolume 4\n"
+              "adsmode 3\n"
+              "adssens 3\n"
+              "sprintmode -1\n"
+              "botcount 99\n"
               "unknown 123\n"
               "this line is intentionally too long to parse as a key value pair\n");
     Settings s;
@@ -138,6 +226,18 @@ static void TestSanitize(void) {
           s.worldMode);
     CHECK(s.worldSeed == 1u, "seed 0 must sanitise to 1, got %u",
           s.worldSeed);
+    CHECK(s.fpsLimit == 0, "bad fps limit must reset, got %d", s.fpsLimit);
+    CHECK(s.fogDensity == 1, "fog density must clamp, got %d", s.fogDensity);
+    CHECK(s.exposure == 80 && s.contrast == 120 && s.saturation == 80,
+          "grade must clamp, got %d/%d/%d", s.exposure, s.contrast,
+          s.saturation);
+    CHECK(s.crosshair == 0, "crosshair must reset, got %d", s.crosshair);
+    CHECK(fabsf(s.sfxVolume - 1.0f) < 1e-7f,
+          "sfx volume must clamp to 1, got %.3f", s.sfxVolume);
+    CHECK(s.adsMode == 0 && s.adsSens == 50 && s.sprintMode == 0,
+          "controls must sanitise");
+    CHECK(s.botCount == MAX_ENEMIES, "bot count must clamp to %d, got %d",
+          MAX_ENEMIES, s.botCount);
 }
 
 static void TestSparseConfig(void) {

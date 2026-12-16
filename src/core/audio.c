@@ -48,6 +48,13 @@ void PlaySoundPitched(Sound s, float pitch) {
 void Audio_Init(Audio* a) {
     memset(a, 0, sizeof(*a));
     a->masterVolume = 1.0f;
+    a->sfxVolume = 1.0f;
+    a->footstepSounds = true;
+    a->weaponSounds = true;
+    a->hitSounds = true;
+    a->enemySounds = true;
+    a->explosionSounds = true;
+    a->pickupSounds = true;
     a->shot       = LoadSoundSafe("shot.mp3");
     a->shotAKR    = LoadSoundSafe("shot_akr.mp3");
     a->shotSniper = LoadSoundSafe("shot_sniper.mp3");
@@ -69,18 +76,19 @@ void Audio_Init(Audio* a) {
 }
 
 void Audio_SetVolumes(Audio* a) {
-    if (SoundLoaded(a->shot))       SetSoundVolume(a->shot, 0.75f);
-    if (SoundLoaded(a->shotAKR))    SetSoundVolume(a->shotAKR, 0.75f);
-    if (SoundLoaded(a->shotSniper)) SetSoundVolume(a->shotSniper, 0.85f);
-    if (SoundLoaded(a->reload))     SetSoundVolume(a->reload, 0.70f);
-    if (SoundLoaded(a->footstep))   SetSoundVolume(a->footstep, 0.25f);
-    if (SoundLoaded(a->jump))       SetSoundVolume(a->jump, 0.45f);
-    if (SoundLoaded(a->hit))        SetSoundVolume(a->hit, 0.45f);
-    if (SoundLoaded(a->enemyHurt))  SetSoundVolume(a->enemyHurt, 0.55f);
-    if (SoundLoaded(a->enemyDie))   SetSoundVolume(a->enemyDie, 0.65f);
-    if (SoundLoaded(a->playerHurt)) SetSoundVolume(a->playerHurt, 0.70f);
-    if (SoundLoaded(a->pickup))     SetSoundVolume(a->pickup, 0.55f);
-    if (SoundLoaded(a->explosion))  SetSoundVolume(a->explosion, 0.95f);
+    float v = ClampF(a->sfxVolume, 0.0f, 1.0f);
+    if (SoundLoaded(a->shot))       SetSoundVolume(a->shot, 0.75f * v);
+    if (SoundLoaded(a->shotAKR))    SetSoundVolume(a->shotAKR, 0.75f * v);
+    if (SoundLoaded(a->shotSniper)) SetSoundVolume(a->shotSniper, 0.85f * v);
+    if (SoundLoaded(a->reload))     SetSoundVolume(a->reload, 0.70f * v);
+    if (SoundLoaded(a->footstep))   SetSoundVolume(a->footstep, 0.25f * v);
+    if (SoundLoaded(a->jump))       SetSoundVolume(a->jump, 0.45f * v);
+    if (SoundLoaded(a->hit))        SetSoundVolume(a->hit, 0.45f * v);
+    if (SoundLoaded(a->enemyHurt))  SetSoundVolume(a->enemyHurt, 0.55f * v);
+    if (SoundLoaded(a->enemyDie))   SetSoundVolume(a->enemyDie, 0.65f * v);
+    if (SoundLoaded(a->playerHurt)) SetSoundVolume(a->playerHurt, 0.70f * v);
+    if (SoundLoaded(a->pickup))     SetSoundVolume(a->pickup, 0.55f * v);
+    if (SoundLoaded(a->explosion))  SetSoundVolume(a->explosion, 0.95f * v);
 }
 
 void Audio_ApplyMaster(Audio* a) {
@@ -88,6 +96,7 @@ void Audio_ApplyMaster(Audio* a) {
 }
 
 void Audio_PlayShot(Audio* a, int idx, float pitch) {
+    if (!a->weaponSounds) return;
     if (idx < 0) idx = 0;
     if (idx >= WEAPON_COUNT) idx = 0;
     Sound s = a->shotSounds[idx];
@@ -96,12 +105,14 @@ void Audio_PlayShot(Audio* a, int idx, float pitch) {
 }
 
 void Audio_PlayHit(Audio* a, float pitch) {
+    if (!a->hitSounds) return;
     if (SoundLoaded(a->hit)) { PlaySoundPitched(a->hit, pitch); return; }
     // fallback: short quiet reload click
     if (SoundLoaded(a->reload)) PlaySoundPitched(a->reload, pitch * 1.4f);
 }
 
 void Audio_PlayHeadshot(Audio* a) {
+    if (!a->hitSounds) return;
     // crisp high ding: layer hit + pitched hurt/die
     if (SoundLoaded(a->hit)) PlaySoundPitched(a->hit, 1.7f);
     else if (SoundLoaded(a->reload)) PlaySoundPitched(a->reload, 2.0f);
@@ -110,17 +121,20 @@ void Audio_PlayHeadshot(Audio* a) {
 }
 
 void Audio_PlayHelmetPing(Audio* a) {
+    if (!a->hitSounds) return;
     if (SoundLoaded(a->hit)) PlaySoundPitched(a->hit, 2.2f);
     else if (SoundLoaded(a->reload)) PlaySoundPitched(a->reload, 2.4f);
     if (SoundLoaded(a->shot)) PlaySoundPitched(a->shot, 1.8f);
 }
 
 void Audio_PlayReloadClick(Audio* a, float pitch) {
+    if (!a->weaponSounds) return;
     if (SoundLoaded(a->reload)) { PlaySoundPitched(a->reload, pitch); return; }
     if (SoundLoaded(a->hit)) PlaySoundPitched(a->hit, pitch * 0.8f);
 }
 
 void Audio_PlayExplosion(Audio* a) {
+    if (!a->explosionSounds) return;
     if (SoundLoaded(a->explosion)) { PlaySoundPitched(a->explosion, 1.0f); return; }
     // Procedural fallback: a low, long sniper crack plus a short AKR transient.
     if (SoundLoaded(a->shotSniper)) PlaySoundPitched(a->shotSniper, 0.55f);
@@ -128,12 +142,19 @@ void Audio_PlayExplosion(Audio* a) {
 }
 
 void Audio_PlayEnemyHurt(Audio* a, float pitch) {
+    if (!a->enemySounds) return;
     if (SoundLoaded(a->enemyHurt)) { PlaySoundPitched(a->enemyHurt, pitch); return; }
     if (SoundLoaded(a->enemyDie)) { PlaySoundPitched(a->enemyDie, pitch * 1.25f); return; }
     if (SoundLoaded(a->hit)) { PlaySoundPitched(a->hit, pitch); }
 }
 
+void Audio_PlayEnemyDie(Audio* a, float pitch) {
+    if (!a->enemySounds) return;
+    PlaySoundPitched(a->enemyDie, pitch);
+}
+
 void Audio_PlayPickup(Audio* a, float pitch) {
+    if (!a->pickupSounds) return;
     if (SoundLoaded(a->pickup)) { PlaySoundPitched(a->pickup, pitch); return; }
     if (SoundLoaded(a->reload)) { PlaySoundPitched(a->reload, pitch); return; }
     if (SoundLoaded(a->jump)) { PlaySoundPitched(a->jump, pitch); }

@@ -27,7 +27,11 @@ void Enemy_InitAll(Enemy* enemies, int count, const Vector3* spawns, int spawnCo
 // All-on: despawn everything and trickle the bots back in with staggered
 // respawn timers. All-off: despawn everything and stop (no corpses, no spawns).
 void Enemy_SetActiveAll(Enemy* enemies, int count, bool active);
-void Enemy_UpdateAll(Enemy* enemies, int count, EnemyTarget* targets, int targetCount,
+// Same as SetActiveAll but only the first `activeCount` slots participate.
+// Extra slots stay despawned and never respawn.
+void Enemy_SetActiveCount(Enemy* enemies, int count, int activeCount, bool active);
+void Enemy_UpdateAll(Enemy* enemies, int count, int activeCount,
+                     EnemyTarget* targets, int targetCount,
                      const Box* boxes, int boxCount, const WorldMap* world,
                      float mapLimit, const Vector3* spawns, int spawnCount,
                      Audio* audio, float dt, DamageIndicator* dmgInds, int maxDmgInds,

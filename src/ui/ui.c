@@ -2,7 +2,7 @@
 #include "player/weapon.h"
 #include <stdio.h>
 
-void UI_DrawDamageVignette(float flash, float lowHp) {
+void UI_DrawDamageVignette(float flash, float lowHp, bool lowHpEnabled) {
     int sw = GetScreenWidth(), sh = GetScreenHeight();
     if (flash > 0) {
         float a = ClampF(flash / 0.5f, 0, 1);
@@ -12,7 +12,7 @@ void UI_DrawDamageVignette(float flash, float lowHp) {
         DrawRectangle(0, 0, sw, 8, (Color){ 200, 0, 0, (unsigned char)(120 * a) });
         DrawRectangle(0, sh - 8, sw, 8, (Color){ 200, 0, 0, (unsigned char)(120 * a) });
     }
-    if (lowHp < 35.0f) {
+    if (lowHpEnabled && lowHp < 35.0f) {
         float pulse = 0.5f + 0.5f * sinf((float)GetTime() * 5.0f);
         unsigned char a = (unsigned char)((35.0f - lowHp) * 2.2f * pulse);
         if (a > 120) a = 120;
@@ -20,22 +20,27 @@ void UI_DrawDamageVignette(float flash, float lowHp) {
     }
 }
 
-void UI_DrawCrosshair(float gap, bool ads, bool scoped) {
-    if (scoped) return;
+void UI_DrawCrosshair(float gap, bool ads, bool scoped, int style) {
+    if (scoped || style == 3) return;
     int cx = GetScreenWidth() / 2, cy = GetScreenHeight() / 2;
     float len = ads ? 6.0f : 9.0f;
     Color c = ads ? (Color){ 140, 255, 140, 235 } : (Color){ 246, 248, 252, 235 };
     Color outline = (Color){ 0, 0, 0, 150 };
     float g = gap;
-    // dark backing strokes keep the thin reticle readable on bright concrete
-    Vector2 seg[4][2] = {
-        { { (float)cx - (g + len), (float)cy }, { (float)cx - g, (float)cy } },
-        { { (float)cx + g, (float)cy }, { (float)cx + (g + len), (float)cy } },
-        { { (float)cx, (float)cy - (g + len) }, { (float)cx, (float)cy - g } },
-        { { (float)cx, (float)cy + g }, { (float)cx, (float)cy + (g + len) } },
-    };
-    for (int i = 0; i < 4; i++) DrawLineEx(seg[i][0], seg[i][1], 3.0f, outline);
-    for (int i = 0; i < 4; i++) DrawLineEx(seg[i][0], seg[i][1], 1.2f, c);
+    if (style == 0) {
+        // dark backing strokes keep the thin reticle readable on bright concrete
+        Vector2 seg[4][2] = {
+            { { (float)cx - (g + len), (float)cy }, { (float)cx - g, (float)cy } },
+            { { (float)cx + g, (float)cy }, { (float)cx + (g + len), (float)cy } },
+            { { (float)cx, (float)cy - (g + len) }, { (float)cx, (float)cy - g } },
+            { { (float)cx, (float)cy + g }, { (float)cx, (float)cy + (g + len) } },
+        };
+        for (int i = 0; i < 4; i++) DrawLineEx(seg[i][0], seg[i][1], 3.0f, outline);
+        for (int i = 0; i < 4; i++) DrawLineEx(seg[i][0], seg[i][1], 1.2f, c);
+    } else if (style == 2) {
+        DrawCircleLines(cx, cy, g + 4.0f, outline);
+        DrawCircleLines(cx, cy, g + 3.0f, c);
+    }
     DrawCircleV((Vector2){ (float)cx, (float)cy }, 2.4f, outline);
     DrawCircleV((Vector2){ (float)cx, (float)cy }, 1.2f, c);
 }
@@ -43,7 +48,7 @@ void UI_DrawCrosshair(float gap, bool ads, bool scoped) {
 void UI_DrawHUD(const Player* player, const Weapon* w, const Weapon* weapons,
                 int curWeapon, bool reloading, float reloadT, bool reloadEmpty,
                 int kills, int score, float gameTime, float adsBlend, bool mp,
-                const char* worldName) {
+                const char* worldName, bool showFps) {
     int sw = GetScreenWidth(), sh = GetScreenHeight();
     (void)adsBlend;
     const Color ink    = (Color){ 230, 233, 240, 255 };
@@ -73,11 +78,13 @@ void UI_DrawHUD(const Player* player, const Weapon* w, const Weapon* weapons,
              mx + 326, my + 27, 13, (Color){ 210, 216, 228, 240 });
 
     // ---- frame stats (top right, above the net scoreboard) ----
-    const char* frameTxt = TextFormat("%d FPS  //  %.1f MS", GetFPS(), GetFrameTime() * 1000.0f);
-    int ftw = MeasureText(frameTxt, 13);
-    DrawRectangle(sw - 30 - ftw, 15, ftw + 20, 23, (Color){ 15, 18, 23, 165 });
-    DrawRectangle(sw - 30 - ftw, 15, 2, 23, (Color){ 255, 196, 92, 200 });
-    DrawText(frameTxt, sw - 20 - ftw, 22, 13, (Color){ 186, 196, 210, 235 });
+    if (showFps) {
+        const char* frameTxt = TextFormat("%d FPS  //  %.1f MS", GetFPS(), GetFrameTime() * 1000.0f);
+        int ftw = MeasureText(frameTxt, 13);
+        DrawRectangle(sw - 30 - ftw, 15, ftw + 20, 23, (Color){ 15, 18, 23, 165 });
+        DrawRectangle(sw - 30 - ftw, 15, 2, 23, (Color){ 255, 196, 92, 200 });
+        DrawText(frameTxt, sw - 20 - ftw, 22, 13, (Color){ 186, 196, 210, 235 });
+    }
 
     // ---- vitals (bottom left) ----
     int vw = 292, vh = 130, vx = 20, vy = sh - 42 - vh;
@@ -192,6 +199,7 @@ void UI_DrawHUD(const Player* player, const Weapon* w, const Weapon* weapons,
 // flags as soon as a net session is live, and this page refuses changes while
 // multiplayer is running so the UI never lies about an active cheat.
 static bool UI_DrawCheatPage(Game* g) {
+    if (IsKeyPressed(KEY_TAB)) return true;
     int sw = GetScreenWidth(), sh = GetScreenHeight();
     bool solo = !g->net.active;
     enum { CH_FLY, CH_ONEHIT, CH_GOD, CH_INF, CH_SPEED, CH_NORECOIL,
@@ -229,8 +237,8 @@ static bool UI_DrawCheatPage(Game* g) {
     int act = 0;
     if (IsKeyPressed(KEY_UP) || IsKeyPressed(KEY_W)) csel = (csel + CH_COUNT - 1) % CH_COUNT;
     if (IsKeyPressed(KEY_DOWN) || IsKeyPressed(KEY_S)) csel = (csel + 1) % CH_COUNT;
-    if (IsKeyPressed(KEY_LEFT) || IsKeyPressedRepeat(KEY_LEFT) || IsKeyPressed(KEY_A)) act = -1;
-    if (IsKeyPressed(KEY_RIGHT) || IsKeyPressedRepeat(KEY_RIGHT) || IsKeyPressed(KEY_D)) act = +1;
+    if (IsKeyPressed(KEY_LEFT) || IsKeyPressed(KEY_A)) act = -1;
+    if (IsKeyPressed(KEY_RIGHT) || IsKeyPressed(KEY_D)) act = +1;
     if (hoverRow >= 0 && clicked) {
         csel = hoverRow;
         if (hoverRow >= CH_HEAL) activate = true;
@@ -356,43 +364,339 @@ static bool UI_DrawCheatPage(Game* g) {
     return back;
 }
 
+// ---------------------------------------------------------------------------
+// Settings pages
+// ---------------------------------------------------------------------------
+// The pause menu is split into four pages with two columns each. Every row is
+// a real engine option: display/mixer/HUD/renderer and input behavior. Values
+// persist in nga.cfg and are applied live unless the row says RESTART.
+enum {
+    SET_RES, SET_FULL, SET_VSYNC, SET_FPSLIMIT, SET_MSAA, SET_SHADOW,
+    SET_LAMPSHADOW, SET_LIGHTS, SET_FOG, SET_FOGDENSITY, SET_FOV,
+    SET_EXPOSURE, SET_CONTRAST, SET_SATURATION, SET_CROSSHAIR, SET_FPSCOUNTER,
+    SET_VOLUME, SET_SFXVOL, SET_FOOTSTEP, SET_WEAPONSOUND, SET_HITSOUND,
+    SET_ENEMYSOUND, SET_EXPLOSIONSOUND, SET_PICKUPSOUND,
+    SET_SENS, SET_ADSSENS, SET_INVERTY, SET_ADSMODE, SET_SPRINTMODE,
+    SET_VIEWBOB, SET_SWAY, SET_SHAKE, SET_VIEWMODEL, SET_HITMARKER,
+    SET_DMGNUM, SET_DMGIND, SET_BANNER, SET_VIGNETTE, SET_FLASH, SET_KILLFEED,
+    SET_WORLD, SET_NEWMAP, SET_COPYSEED, SET_BOTCOUNT, SET_AI, SET_INFIGHT,
+    SET_RESUME, SET_QUIT, SET_COUNT
+};
+
+enum {
+    SETTINGS_PAGE_VIDEO, SETTINGS_PAGE_AUDIO, SETTINGS_PAGE_GAMEPLAY,
+    SETTINGS_PAGE_MATCH, SETTINGS_PAGE_COUNT
+};
+
+static const int kSettingsPageItems[SETTINGS_PAGE_COUNT][16] = {
+    { SET_RES, SET_FULL, SET_VSYNC, SET_FPSLIMIT, SET_MSAA, SET_SHADOW,
+      SET_LAMPSHADOW, SET_LIGHTS, SET_FOG, SET_FOGDENSITY, SET_FOV,
+      SET_EXPOSURE, SET_CONTRAST, SET_SATURATION, SET_CROSSHAIR, SET_FPSCOUNTER },
+    { SET_VOLUME, SET_SFXVOL, SET_FOOTSTEP, SET_WEAPONSOUND, SET_HITSOUND,
+      SET_ENEMYSOUND, SET_EXPLOSIONSOUND, SET_PICKUPSOUND },
+    { SET_SENS, SET_ADSSENS, SET_INVERTY, SET_ADSMODE, SET_SPRINTMODE,
+      SET_VIEWBOB, SET_SWAY, SET_SHAKE, SET_VIEWMODEL, SET_HITMARKER,
+      SET_DMGNUM, SET_DMGIND, SET_BANNER, SET_VIGNETTE, SET_FLASH, SET_KILLFEED },
+    { SET_WORLD, SET_NEWMAP, SET_COPYSEED, SET_BOTCOUNT, SET_AI, SET_INFIGHT,
+      SET_RESUME, SET_QUIT },
+};
+static const int kSettingsPageCounts[SETTINGS_PAGE_COUNT] = { 16, 8, 16, 8 };
+static const char* kSettingsPageNames[SETTINGS_PAGE_COUNT] = {
+    "VIDEO", "AUDIO", "GAMEPLAY", "MATCH"
+};
+
+static const int kFpsLimits[6] = { 0, 30, 60, 120, 144, 240 };
+static const char* kFpsLimitNames[6] = { "UNCAPPED", "30", "60", "120", "144", "240" };
+static const char* kShadowNames[4] = { "OFF", "LOW", "HIGH", "ULTRA" };
+static const char* kFogDensityNames[3] = { "LIGHT", "NORMAL", "DENSE" };
+static const char* kCrosshairNames[4] = { "CROSS", "DOT", "CIRCLE", "OFF" };
+static const char* kModeNames[2] = { "HOLD", "TOGGLE" };
+static const char* kWorldNames[WORLD_MODE_COUNT] = { "CLASSIC", "RANDOM 100", "RANDOM 256" };
+
+static int SettingsFpsIndex(int value) {
+    for (int i = 0; i < 6; i++) if (kFpsLimits[i] == value) return i;
+    return 0;
+}
+
+static bool SettingsIsButton(int id) {
+    return id == SET_NEWMAP || id == SET_COPYSEED ||
+           id == SET_RESUME || id == SET_QUIT;
+}
+
+// Only continuous values accept held-key auto-repeat. Toggles, enums and
+// buttons must change exactly once per press, otherwise holding the key would
+// flip them several times (especially on slow/software-GL frames).
+static bool SettingsIsSlider(int id) {
+    switch (id) {
+    case SET_VOLUME:
+    case SET_SFXVOL:
+    case SET_FOV:
+    case SET_SENS:
+    case SET_ADSSENS:
+    case SET_EXPOSURE:
+    case SET_CONTRAST:
+    case SET_SATURATION:
+        return true;
+    default:
+        return false;
+    }
+}
+
+static const char* SettingsLabel(int id) {
+    switch (id) {
+    case SET_RES: return "RESOLUTION";
+    case SET_FULL: return "FULLSCREEN";
+    case SET_VSYNC: return "VSYNC";
+    case SET_FPSLIMIT: return "FPS LIMIT";
+    case SET_MSAA: return "ANTI-ALIASING";
+    case SET_SHADOW: return "SHADOWS";
+    case SET_LAMPSHADOW: return "LAMP SHADOWS";
+    case SET_LIGHTS: return "POINT LIGHTS";
+    case SET_FOG: return "DISTANCE FOG";
+    case SET_FOGDENSITY: return "FOG DENSITY";
+    case SET_FOV: return "FIELD OF VIEW";
+    case SET_EXPOSURE: return "BRIGHTNESS";
+    case SET_CONTRAST: return "CONTRAST";
+    case SET_SATURATION: return "SATURATION";
+    case SET_CROSSHAIR: return "CROSSHAIR";
+    case SET_FPSCOUNTER: return "FPS COUNTER";
+    case SET_VOLUME: return "MASTER VOLUME";
+    case SET_SFXVOL: return "SFX VOLUME";
+    case SET_FOOTSTEP: return "FOOTSTEPS";
+    case SET_WEAPONSOUND: return "WEAPON SOUNDS";
+    case SET_HITSOUND: return "HIT SOUNDS";
+    case SET_ENEMYSOUND: return "ENEMY SOUNDS";
+    case SET_EXPLOSIONSOUND: return "EXPLOSION SOUNDS";
+    case SET_PICKUPSOUND: return "PICKUP SOUNDS";
+    case SET_SENS: return "SENSITIVITY";
+    case SET_ADSSENS: return "ADS SENSITIVITY";
+    case SET_INVERTY: return "INVERT LOOK Y";
+    case SET_ADSMODE: return "ADS MODE";
+    case SET_SPRINTMODE: return "SPRINT MODE";
+    case SET_VIEWBOB: return "WEAPON BOB";
+    case SET_SWAY: return "WEAPON SWAY";
+    case SET_SHAKE: return "CAMERA SHAKE";
+    case SET_VIEWMODEL: return "VIEWMODEL";
+    case SET_HITMARKER: return "HIT MARKERS";
+    case SET_DMGNUM: return "DAMAGE NUMBERS";
+    case SET_DMGIND: return "DAMAGE INDICATORS";
+    case SET_BANNER: return "HEADSHOT BANNER";
+    case SET_VIGNETTE: return "EDGE VIGNETTE";
+    case SET_FLASH: return "EXPLOSION FLASH";
+    case SET_KILLFEED: return "KILL FEED";
+    case SET_WORLD: return "WORLD (NEXT MAP)";
+    case SET_NEWMAP: return "NEW MAP";
+    case SET_COPYSEED: return "COPY MAP SEED";
+    case SET_BOTCOUNT: return "AI BOT COUNT";
+    case SET_AI: return "AI ENEMIES";
+    case SET_INFIGHT: return "BOTS FIGHT EACH OTHER";
+    case SET_RESUME: return "RESUME";
+    case SET_QUIT: return "QUIT";
+    default: return "";
+    }
+}
+
+static const char* SettingsHelp(int id) {
+    switch (id) {
+    case SET_RES: return "Window resolution. The game resizes immediately.";
+    case SET_FULL: return "Borderless fullscreen on the current monitor.";
+    case SET_VSYNC: return "Sync to the display refresh. OFF allows uncapped FPS.";
+    case SET_FPSLIMIT: return "Frame-rate cap. UNCAPPED uses all available CPU/GPU.";
+    case SET_MSAA: return "4x multisample anti-aliasing. Applied on the next launch.";
+    case SET_SHADOW: return "Ray-traced shadow quality. OFF keeps sun/lamp lighting.";
+    case SET_LAMPSHADOW: return "Trace lamp visibility rays. OFF keeps the light, drops its shadows.";
+    case SET_LIGHTS: return "Every street lamp, barrel fire and muzzle flash.";
+    case SET_FOG: return "Distance/haze blend in the lit world shader.";
+    case SET_FOGDENSITY: return "Falloff distance around the map-size default.";
+    case SET_FOV: return "World field of view. The viewmodel keeps its fixed FOV.";
+    case SET_EXPOSURE: return "World-shader exposure. 100% is the reference image.";
+    case SET_CONTRAST: return "World-shader contrast around mid-grey.";
+    case SET_SATURATION: return "World-shader color saturation.";
+    case SET_CROSSHAIR: return "Reticle style. OFF hides the hip/ADS crosshair.";
+    case SET_FPSCOUNTER: return "Frame time readout in the top-right corner.";
+    case SET_VOLUME: return "Final output volume. The pause menu ducks it to 25%.";
+    case SET_SFXVOL: return "Gain for every one-shot effect; master stays separate.";
+    case SET_FOOTSTEP: return "Walking/sprint footstep one-shots.";
+    case SET_WEAPONSOUND: return "Player, enemy and remote gunfire/reload sounds.";
+    case SET_HITSOUND: return "Hitmarker, headshot and helmet-ping sounds.";
+    case SET_ENEMYSOUND: return "Enemy hurt/death vocalizations.";
+    case SET_EXPLOSIONSOUND: return "Barrel and explosion blast sounds.";
+    case SET_PICKUPSOUND: return "Ammo/health pickup sounds.";
+    case SET_SENS: return "Mouse look sensitivity. LEFT/RIGHT adjusts finely.";
+    case SET_ADSSENS: return "Extra ADS sensitivity multiplier on top of the weapon value.";
+    case SET_INVERTY: return "Invert vertical mouse look.";
+    case SET_ADSMODE: return "Hold right mouse to aim, or click once to toggle.";
+    case SET_SPRINTMODE: return "Hold Shift to sprint, or tap once to toggle.";
+    case SET_VIEWBOB: return "Weapon bob while walking. Camera height is unchanged.";
+    case SET_SWAY: return "Viewmodel lag when moving the mouse.";
+    case SET_SHAKE: return "Camera shake from blasts and heavy hits.";
+    case SET_VIEWMODEL: return "Draw the first-person weapon and hands.";
+    case SET_HITMARKER: return "White hitmarker X when a shot connects.";
+    case SET_DMGNUM: return "Floating damage numbers over targets.";
+    case SET_DMGIND: return "Red arcs showing where damage came from.";
+    case SET_BANNER: return "HEADSHOT banner and streak counter.";
+    case SET_VIGNETTE: return "Static dark corners around the frame.";
+    case SET_FLASH: return "White-amber full-screen blast flash.";
+    case SET_KILLFEED: return "LAN kill feed in the top-right corner.";
+    case SET_WORLD: return "Map built by NEW MAP. The current world stays until then.";
+    case SET_NEWMAP: return "Confirm with a second press. Random maps get a fresh seed.";
+    case SET_COPYSEED: return "Copy the active random-map seed to the clipboard.";
+    case SET_BOTCOUNT: return "Number of AI bots in the match. Host/solo authority.";
+    case SET_AI: return "Bots spawn and respawn. OFF leaves an empty arena.";
+    case SET_INFIGHT: return "Bots also target and damage each other.";
+    case SET_RESUME: return "Return to the game. ESC also closes the menu.";
+    case SET_QUIT: return "Exit Nga-Strike. Settings are already persisted.";
+    default: return "";
+    }
+}
+
+static void SettingsValue(const Game* g, int id, bool hostOnly, char* out, size_t n) {
+    out[0] = 0;
+    switch (id) {
+    case SET_RES:
+        snprintf(out, n, "%d X %d", kResOptions[g->set.resIndex].w,
+                 kResOptions[g->set.resIndex].h);
+        break;
+    case SET_FULL: snprintf(out, n, "%s", IsWindowFullscreen() ? "ON" : "OFF"); break;
+    case SET_VSYNC: snprintf(out, n, "%s", g->set.vsync ? "ON" : "OFF"); break;
+    case SET_FPSLIMIT:
+        snprintf(out, n, "%s", kFpsLimitNames[SettingsFpsIndex(g->set.fpsLimit)]);
+        break;
+    case SET_MSAA:
+        snprintf(out, n, "%s", g->set.msaa ? "4X (RESTART)" : "OFF (RESTART)");
+        break;
+    case SET_SHADOW:
+        snprintf(out, n, "%s", g->shadow.available
+                                  ? kShadowNames[g->set.shadowQuality] : "N/A");
+        break;
+    case SET_LAMPSHADOW: snprintf(out, n, "%s", g->set.lampShadows ? "ON" : "OFF"); break;
+    case SET_LIGHTS: snprintf(out, n, "%s", g->set.pointLights ? "ON" : "OFF"); break;
+    case SET_FOG: snprintf(out, n, "%s", g->set.fog ? "ON" : "OFF"); break;
+    case SET_FOGDENSITY:
+        snprintf(out, n, "%s", kFogDensityNames[g->set.fogDensity]);
+        break;
+    case SET_FOV: snprintf(out, n, "%d", g->set.fov); break;
+    case SET_EXPOSURE: snprintf(out, n, "%d%%", g->set.exposure); break;
+    case SET_CONTRAST: snprintf(out, n, "%d%%", g->set.contrast); break;
+    case SET_SATURATION: snprintf(out, n, "%d%%", g->set.saturation); break;
+    case SET_CROSSHAIR:
+        snprintf(out, n, "%s", kCrosshairNames[g->set.crosshair]);
+        break;
+    case SET_FPSCOUNTER: snprintf(out, n, "%s", g->set.showFps ? "ON" : "OFF"); break;
+    case SET_VOLUME: snprintf(out, n, "%d%%", (int)(g->set.volume * 100)); break;
+    case SET_SFXVOL: snprintf(out, n, "%d%%", (int)(g->set.sfxVolume * 100)); break;
+    case SET_FOOTSTEP: snprintf(out, n, "%s", g->set.footstepSounds ? "ON" : "OFF"); break;
+    case SET_WEAPONSOUND: snprintf(out, n, "%s", g->set.weaponSounds ? "ON" : "OFF"); break;
+    case SET_HITSOUND: snprintf(out, n, "%s", g->set.hitSounds ? "ON" : "OFF"); break;
+    case SET_ENEMYSOUND: snprintf(out, n, "%s", g->set.enemySounds ? "ON" : "OFF"); break;
+    case SET_EXPLOSIONSOUND: snprintf(out, n, "%s", g->set.explosionSounds ? "ON" : "OFF"); break;
+    case SET_PICKUPSOUND: snprintf(out, n, "%s", g->set.pickupSounds ? "ON" : "OFF"); break;
+    case SET_SENS: snprintf(out, n, "%.4f", g->set.sens); break;
+    case SET_ADSSENS: snprintf(out, n, "%d%%", g->set.adsSens); break;
+    case SET_INVERTY: snprintf(out, n, "%s", g->set.invertY ? "ON" : "OFF"); break;
+    case SET_ADSMODE: snprintf(out, n, "%s", kModeNames[g->set.adsMode]); break;
+    case SET_SPRINTMODE: snprintf(out, n, "%s", kModeNames[g->set.sprintMode]); break;
+    case SET_VIEWBOB: snprintf(out, n, "%s", g->set.viewBob ? "ON" : "OFF"); break;
+    case SET_SWAY: snprintf(out, n, "%s", g->set.weaponSway ? "ON" : "OFF"); break;
+    case SET_SHAKE: snprintf(out, n, "%s", g->set.cameraShake ? "ON" : "OFF"); break;
+    case SET_VIEWMODEL: snprintf(out, n, "%s", g->set.viewmodel ? "ON" : "OFF"); break;
+    case SET_HITMARKER: snprintf(out, n, "%s", g->set.hitMarkers ? "ON" : "OFF"); break;
+    case SET_DMGNUM: snprintf(out, n, "%s", g->set.damageNumbers ? "ON" : "OFF"); break;
+    case SET_DMGIND: snprintf(out, n, "%s", g->set.damageIndicators ? "ON" : "OFF"); break;
+    case SET_BANNER: snprintf(out, n, "%s", g->set.headshotBanner ? "ON" : "OFF"); break;
+    case SET_VIGNETTE: snprintf(out, n, "%s", g->set.vignette ? "ON" : "OFF"); break;
+    case SET_FLASH: snprintf(out, n, "%s", g->set.screenFlash ? "ON" : "OFF"); break;
+    case SET_KILLFEED: snprintf(out, n, "%s", g->set.killFeed ? "ON" : "OFF"); break;
+    case SET_WORLD: {
+        if (hostOnly) { snprintf(out, n, "HOST"); break; }
+        int wm = (int)g->nextWorldMode;
+        if (wm < 0 || wm >= WORLD_MODE_COUNT) wm = 0;
+        bool pending = (WorldMode)wm != g->world.mode;
+        snprintf(out, n, "%s%s", kWorldNames[wm], pending ? " (PENDING)" : "");
+        break;
+    }
+    case SET_BOTCOUNT:
+        snprintf(out, n, "%s", hostOnly ? "HOST" : TextFormat("%d", g->set.botCount));
+        break;
+    case SET_AI:
+        snprintf(out, n, "%s", hostOnly ? "HOST" : (g->set.aiEnabled ? "ON" : "OFF"));
+        break;
+    case SET_INFIGHT:
+        snprintf(out, n, "%s", hostOnly ? "HOST" : (g->set.infighting ? "ON" : "OFF"));
+        break;
+    default: break;
+    }
+}
+
 void UI_DrawPauseMenu(bool* paused, bool* shouldQuit, Game* g) {
     int sw = GetScreenWidth(), sh = GetScreenHeight();
-    static int page = 0; // 0 = settings, 1 = cheats
-    if (IsKeyPressed(KEY_C)) page = page ? 0 : 1;
-    if (page == 1) {
-        if (UI_DrawCheatPage(g)) page = 0;
-        return;
-    }
-    // clients cannot change AI authority: the host owns enemy spawning and
-    // simulation, including the optional bots-fight-each-other mode
-    bool hostOnly = g->net.active && g->net.mode == NET_CLIENT;
-
-    enum { MR_RES, MR_FULL, MR_VSYNC, MR_SHADOW, MR_FOV, MR_SENS, MR_VOL, MR_LIGHTS, MR_FOG,
-           MR_WORLD, MR_NEWMAP, MR_COPYSEED, MR_AI, MR_INFIGHT, MR_RESUME, MR_QUIT, MR_COUNT };
-    static int msel = 0;
+    static int page = SETTINGS_PAGE_VIDEO;
+    static int sel[SETTINGS_PAGE_COUNT] = { 0, 0, 0, 0 };
+    static bool cheatsOpen = false;
     static int newMapArm = 0;
     static float newMapArmTime = 0.0f;
     static uint32_t newMapSeed = 0;
 
-    // Two columns of eight rows: SYSTEM on the left (display, audio, lights)
-    // and MATCH on the right (map, AI, resume/quit). Shorter than the old
-    // single 16-row list and easy to scan at 720p.
-    float panelW = 920.0f, panelH = 500.0f;
+    if (IsKeyPressed(KEY_C)) cheatsOpen = !cheatsOpen;
+    if (cheatsOpen) {
+        if (UI_DrawCheatPage(g)) cheatsOpen = false;
+        return;
+    }
+
+    // clients cannot change AI authority: the host owns enemy spawning and
+    // simulation, including the optional bots-fight-each-other mode
+    bool hostOnly = g->net.active && g->net.mode == NET_CLIENT;
+
+    // ---- panel and tabs ----
+    float panelW = 920.0f, panelH = 546.0f;
     if (panelW > sw - 48.0f) panelW = sw - 48.0f;
     if (panelH > sh - 40.0f) panelH = sh - 40.0f;
     Rectangle panel = { (sw - panelW) / 2.0f, (sh - panelH) / 2.0f, panelW, panelH };
+    Color accent = (Color){ 255, 196, 92, 255 };
+    const float tabY = panel.y + 88.0f;
+    const float tabGap = 6.0f;
+    // Shrink the tabs on very narrow windows so all five always fit.
+    const float tabW = fminf(96.0f,
+        (panelW - 56.0f - (float)SETTINGS_PAGE_COUNT * tabGap) /
+        (float)(SETTINGS_PAGE_COUNT + 1));
+    const float tabH = 24.0f;
+    const float leftX = panel.x + 28.0f;
+    Rectangle tabs[SETTINGS_PAGE_COUNT + 1];
+    for (int i = 0; i <= SETTINGS_PAGE_COUNT; i++) {
+        tabs[i] = (Rectangle){ leftX + (float)i * (tabW + tabGap), tabY, tabW, tabH };
+    }
+
+    Vector2 mouse = GetMousePosition();
+    bool clicked = IsMouseButtonPressed(MOUSE_BUTTON_LEFT);
+    int tabHover = -1;
+    for (int i = 0; i <= SETTINGS_PAGE_COUNT; i++)
+        if (CheckCollisionPointRec(mouse, tabs[i])) tabHover = i;
+    if (clicked && tabHover >= 0) {
+        if (tabHover == SETTINGS_PAGE_COUNT) {
+            cheatsOpen = true;
+            UI_DrawCheatPage(g);
+            return;
+        }
+        page = tabHover;
+    }
+    if (IsKeyPressed(KEY_TAB)) page = (page + 1) % SETTINGS_PAGE_COUNT;
+    for (int i = 0; i < SETTINGS_PAGE_COUNT; i++)
+        if (IsKeyPressed(KEY_ONE + i)) page = i;
+
+    int n = kSettingsPageCounts[page];
+    int perCol = (n + 1) / 2;
+    int* msel = &sel[page];
+    if (*msel >= n) *msel = 0;
+
     const int rowH = 40;
     float colW = (panelW - 56.0f - 24.0f) / 2.0f;
-    float leftX = panel.x + 28.0f;
     float rightX = leftX + colW + 24.0f;
-    float rowsY = panel.y + 132.0f;
-    Color accent = (Color){ 255, 196, 92, 255 };
+    float rowsY = panel.y + 152.0f;
 
-    Rectangle rowRects[MR_COUNT];
-    for (int i = 0; i < MR_COUNT; i++) {
-        int col = i / 8, row = i % 8;
-        rowRects[i] = (Rectangle){
+    Rectangle rows[16];
+    for (int i = 0; i < n; i++) {
+        int col = i / perCol, row = i % perCol;
+        rows[i] = (Rectangle){
             col ? rightX : leftX,
             rowsY + (float)row * (float)rowH,
             colW,
@@ -401,42 +705,40 @@ void UI_DrawPauseMenu(bool* paused, bool* shouldQuit, Game* g) {
     }
 
     // ---- input ----
-    Vector2 mouse = GetMousePosition();
-    Rectangle cheatsTab = { panel.x + panelW - 28.0f - 128.0f,
-                            panel.y + 62.0f, 128.0f, 22.0f };
-    bool cheatsHover = CheckCollisionPointRec(mouse, cheatsTab);
     int hoverRow = -1;
-    for (int i = 0; i < MR_COUNT; i++)
-        if (CheckCollisionPointRec(mouse, rowRects[i])) hoverRow = i;
-    bool clicked = IsMouseButtonPressed(MOUSE_BUTTON_LEFT);
-    if (clicked && cheatsHover) page = 1;
+    for (int i = 0; i < n; i++)
+        if (CheckCollisionPointRec(mouse, rows[i])) hoverRow = i;
     bool activate = IsKeyPressed(KEY_ENTER);
-    int act = 0; // -1 / +1 adjustment for the selected value row
-    if (IsKeyPressed(KEY_UP) || IsKeyPressed(KEY_W)) msel = (msel + MR_COUNT - 1) % MR_COUNT;
-    if (IsKeyPressed(KEY_DOWN) || IsKeyPressed(KEY_S)) msel = (msel + 1) % MR_COUNT;
-    if (IsKeyPressed(KEY_LEFT) || IsKeyPressedRepeat(KEY_LEFT) || IsKeyPressed(KEY_A)) act = -1;
-    if (IsKeyPressed(KEY_RIGHT) || IsKeyPressedRepeat(KEY_RIGHT) || IsKeyPressed(KEY_D)) act = +1;
+    int act = 0;
+    bool actRepeat = false;
+    if (IsKeyPressed(KEY_UP) || IsKeyPressed(KEY_W)) *msel = (*msel + n - 1) % n;
+    if (IsKeyPressed(KEY_DOWN) || IsKeyPressed(KEY_S)) *msel = (*msel + 1) % n;
+    if (IsKeyPressed(KEY_LEFT) || IsKeyPressed(KEY_A)) act = -1;
+    else if (IsKeyPressed(KEY_RIGHT) || IsKeyPressed(KEY_D)) act = +1;
+    else if (IsKeyPressedRepeat(KEY_LEFT)) { act = -1; actRepeat = true; }
+    else if (IsKeyPressedRepeat(KEY_RIGHT)) { act = +1; actRepeat = true; }
     if (hoverRow >= 0 && clicked) {
-        msel = hoverRow;
-        if (hoverRow == MR_RESUME || hoverRow == MR_QUIT ||
-            hoverRow == MR_NEWMAP || hoverRow == MR_COPYSEED) activate = true;
+        *msel = hoverRow;
+        if (SettingsIsButton(kSettingsPageItems[page][hoverRow])) activate = true;
         else {
-            Rectangle r = rowRects[hoverRow];
+            Rectangle r = rows[hoverRow];
             act = (mouse.x < r.x + r.width * 0.5f) ? -1 : +1;
         }
     }
     if (newMapArm && GetTime() - newMapArmTime > 3.0) newMapArm = 0;
-    if (activate && msel != MR_NEWMAP) newMapArm = 0;
+    if (activate && kSettingsPageItems[page][*msel] != SET_NEWMAP) newMapArm = 0;
 
     // ---- apply ----
+    int id = kSettingsPageItems[page][*msel];
+    if (actRepeat && !SettingsIsSlider(id)) act = 0;
     bool changed = false;
-    if (activate && msel == MR_RESUME) {
+    if (activate && id == SET_RESUME) {
         *paused = false;
         DisableCursor();
         SetMasterVolume(g->masterVol);
-    } else if (activate && msel == MR_QUIT) {
+    } else if (activate && id == SET_QUIT) {
         *shouldQuit = true;
-    } else if (activate && msel == MR_NEWMAP) {
+    } else if (activate && id == SET_NEWMAP) {
         if (!hostOnly) {
             if (!newMapArm) {
                 newMapArm = 1;
@@ -450,7 +752,7 @@ void UI_DrawPauseMenu(bool* paused, bool* shouldQuit, Game* g) {
                 changed = true;
             }
         }
-    } else if (activate && msel == MR_COPYSEED) {
+    } else if (activate && id == SET_COPYSEED) {
         if (g->world.mode == WORLD_CLASSIC || g->world.seed == 0) {
             TraceLog(LOG_INFO, "MAP SEED: classic layout has no seed");
             if (g->net.active) Net_Feed(&g->net, "CLASSIC MAP - NO SEED");
@@ -459,57 +761,204 @@ void UI_DrawPauseMenu(bool* paused, bool* shouldQuit, Game* g) {
             TraceLog(LOG_INFO, "MAP SEED %u copied to clipboard", g->world.seed);
             if (g->net.active) Net_Feed(&g->net, "MAP SEED COPIED");
         }
-    } else if (act != 0 || (activate && msel < MR_RESUME)) {
-        if (activate && msel < MR_RESUME) act = +1; // ENTER cycles value rows
-        switch (msel) {
-        case MR_RES:
+    } else if (act != 0 || (activate && !SettingsIsButton(id))) {
+        if (activate) act = +1;
+        switch (id) {
+        case SET_RES:
             g->set.resIndex = (g->set.resIndex + act + kResCount) % kResCount;
             if (!IsWindowFullscreen())
-                SetWindowSize(kResOptions[g->set.resIndex].w, kResOptions[g->set.resIndex].h);
+                SetWindowSize(kResOptions[g->set.resIndex].w,
+                              kResOptions[g->set.resIndex].h);
             changed = true;
             break;
-        case MR_FULL:
+        case SET_FULL:
             g->set.fullscreen = !g->set.fullscreen;
             if (g->set.fullscreen != IsWindowFullscreen()) ToggleFullscreen();
             if (!IsWindowFullscreen())
-                SetWindowSize(kResOptions[g->set.resIndex].w, kResOptions[g->set.resIndex].h);
+                SetWindowSize(kResOptions[g->set.resIndex].w,
+                              kResOptions[g->set.resIndex].h);
             changed = true;
             break;
-        case MR_VSYNC:
+        case SET_VSYNC:
             g->set.vsync = !g->set.vsync;
             if (g->set.vsync) SetWindowState(FLAG_VSYNC_HINT);
             else ClearWindowState(FLAG_VSYNC_HINT);
             changed = true;
             break;
-        case MR_SHADOW:
+        case SET_FPSLIMIT: {
+            int idx = (SettingsFpsIndex(g->set.fpsLimit) + act + 6) % 6;
+            g->set.fpsLimit = kFpsLimits[idx];
+            SetTargetFPS(g->set.fpsLimit);
+            changed = true;
+            break;
+        }
+        case SET_MSAA:
+            g->set.msaa = !g->set.msaa;
+            TraceLog(LOG_INFO, "MSAA: %s (applies on restart)",
+                     g->set.msaa ? "4x" : "off");
+            changed = true;
+            break;
+        case SET_SHADOW:
             g->set.shadowQuality = (g->set.shadowQuality + act + 4) % 4;
             Shadow_SetQuality(&g->shadow, g->set.shadowQuality);
             changed = true;
             break;
-        case MR_FOV:
+        case SET_LAMPSHADOW:
+            g->set.lampShadows = !g->set.lampShadows;
+            Game_ApplyRenderSettings(g);
+            changed = true;
+            break;
+        case SET_LIGHTS:
+            g->set.pointLights = !g->set.pointLights;
+            changed = true;
+            break;
+        case SET_FOG:
+            g->set.fog = !g->set.fog;
+            changed = true;
+            break;
+        case SET_FOGDENSITY:
+            g->set.fogDensity = (g->set.fogDensity + act + 3) % 3;
+            Game_ApplyRenderSettings(g);
+            changed = true;
+            break;
+        case SET_FOV:
             g->set.fov = (int)ClampF((float)(g->set.fov + act * 2), 50.0f, 110.0f);
             changed = true;
             break;
-        case MR_SENS:
+        case SET_EXPOSURE:
+            g->set.exposure = (int)ClampF((float)(g->set.exposure + act * 2), 80.0f, 120.0f);
+            Game_ApplyRenderSettings(g);
+            changed = true;
+            break;
+        case SET_CONTRAST:
+            g->set.contrast = (int)ClampF((float)(g->set.contrast + act * 2), 80.0f, 120.0f);
+            Game_ApplyRenderSettings(g);
+            changed = true;
+            break;
+        case SET_SATURATION:
+            g->set.saturation = (int)ClampF((float)(g->set.saturation + act * 2), 80.0f, 120.0f);
+            Game_ApplyRenderSettings(g);
+            changed = true;
+            break;
+        case SET_CROSSHAIR:
+            g->set.crosshair = (g->set.crosshair + act + 4) % 4;
+            changed = true;
+            break;
+        case SET_FPSCOUNTER:
+            g->set.showFps = !g->set.showFps;
+            changed = true;
+            break;
+        case SET_VOLUME:
+            g->set.volume = ClampF(g->set.volume + act * 0.05f, 0.0f, 1.0f);
+            g->masterVol = g->set.volume;
+            SetMasterVolume(g->masterVol * (*paused ? 0.25f : 1.0f));
+            changed = true;
+            break;
+        case SET_SFXVOL:
+            g->set.sfxVolume = ClampF(g->set.sfxVolume + act * 0.05f, 0.0f, 1.0f);
+            Game_ApplyAudioSettings(g);
+            changed = true;
+            break;
+        case SET_FOOTSTEP:
+            g->set.footstepSounds = !g->set.footstepSounds;
+            Game_ApplyAudioSettings(g);
+            changed = true;
+            break;
+        case SET_WEAPONSOUND:
+            g->set.weaponSounds = !g->set.weaponSounds;
+            Game_ApplyAudioSettings(g);
+            changed = true;
+            break;
+        case SET_HITSOUND:
+            g->set.hitSounds = !g->set.hitSounds;
+            Game_ApplyAudioSettings(g);
+            changed = true;
+            break;
+        case SET_ENEMYSOUND:
+            g->set.enemySounds = !g->set.enemySounds;
+            Game_ApplyAudioSettings(g);
+            changed = true;
+            break;
+        case SET_EXPLOSIONSOUND:
+            g->set.explosionSounds = !g->set.explosionSounds;
+            Game_ApplyAudioSettings(g);
+            changed = true;
+            break;
+        case SET_PICKUPSOUND:
+            g->set.pickupSounds = !g->set.pickupSounds;
+            Game_ApplyAudioSettings(g);
+            changed = true;
+            break;
+        case SET_SENS:
             g->set.sens = ClampF(g->set.sens + act * 0.0002f, 0.0005f, 0.02f);
             g->sens = g->set.sens;
             changed = true;
             break;
-        case MR_VOL:
-            g->set.volume = ClampF(g->set.volume + act * 0.05f, 0.0f, 1.0f);
-            g->masterVol = g->set.volume;
-            SetMasterVolume(g->masterVol * 0.25f);
+        case SET_ADSSENS:
+            g->set.adsSens = (int)ClampF((float)(g->set.adsSens + act * 5), 50.0f, 150.0f);
             changed = true;
             break;
-        case MR_LIGHTS:
-            g->set.pointLights = !g->set.pointLights;
+        case SET_INVERTY:
+            g->set.invertY = !g->set.invertY;
             changed = true;
             break;
-        case MR_FOG:
-            g->set.fog = !g->set.fog;
+        case SET_ADSMODE:
+            g->set.adsMode = (g->set.adsMode + act + 2) % 2;
+            if (g->set.adsMode == 0) g->adsToggleOn = false;
             changed = true;
             break;
-        case MR_WORLD:
+        case SET_SPRINTMODE:
+            g->set.sprintMode = (g->set.sprintMode + act + 2) % 2;
+            g->sprintToggleOn = false;
+            changed = true;
+            break;
+        case SET_VIEWBOB:
+            g->set.viewBob = !g->set.viewBob;
+            changed = true;
+            break;
+        case SET_SWAY:
+            g->set.weaponSway = !g->set.weaponSway;
+            if (!g->set.weaponSway) g->sway = (Vector2){ 0, 0 };
+            changed = true;
+            break;
+        case SET_SHAKE:
+            g->set.cameraShake = !g->set.cameraShake;
+            if (!g->set.cameraShake) g->trauma = 0;
+            changed = true;
+            break;
+        case SET_VIEWMODEL:
+            g->set.viewmodel = !g->set.viewmodel;
+            changed = true;
+            break;
+        case SET_HITMARKER:
+            g->set.hitMarkers = !g->set.hitMarkers;
+            changed = true;
+            break;
+        case SET_DMGNUM:
+            g->set.damageNumbers = !g->set.damageNumbers;
+            changed = true;
+            break;
+        case SET_DMGIND:
+            g->set.damageIndicators = !g->set.damageIndicators;
+            changed = true;
+            break;
+        case SET_BANNER:
+            g->set.headshotBanner = !g->set.headshotBanner;
+            changed = true;
+            break;
+        case SET_VIGNETTE:
+            g->set.vignette = !g->set.vignette;
+            changed = true;
+            break;
+        case SET_FLASH:
+            g->set.screenFlash = !g->set.screenFlash;
+            changed = true;
+            break;
+        case SET_KILLFEED:
+            g->set.killFeed = !g->set.killFeed;
+            changed = true;
+            break;
+        case SET_WORLD:
             if (!hostOnly) {
                 g->nextWorldMode = (WorldMode)(((int)g->nextWorldMode + act +
                                                 WORLD_MODE_COUNT) % WORLD_MODE_COUNT);
@@ -519,18 +968,30 @@ void UI_DrawPauseMenu(bool* paused, bool* shouldQuit, Game* g) {
                 // restores the city that is currently on screen.
             }
             break;
-        case MR_AI:
+        case SET_BOTCOUNT:
+            if (!hostOnly) {
+                int count = g->set.botCount + act;
+                if (count < 2) count = MAX_ENEMIES;
+                if (count > MAX_ENEMIES) count = 2;
+                Game_SetBotCount(g, count);
+                changed = true;
+            }
+            break;
+        case SET_AI:
             if (!hostOnly) {
                 Game_SetAIActive(g, !g->set.aiEnabled);
                 changed = true;
             }
             break;
-        case MR_INFIGHT:
+        case SET_INFIGHT:
             if (!hostOnly) {
                 g->set.infighting = !g->set.infighting;
-                TraceLog(LOG_INFO, "AI infighting: %s", g->set.infighting ? "on" : "off");
+                TraceLog(LOG_INFO, "AI infighting: %s",
+                         g->set.infighting ? "on" : "off");
                 changed = true;
             }
+            break;
+        default:
             break;
         }
     }
@@ -544,18 +1005,18 @@ void UI_DrawPauseMenu(bool* paused, bool* shouldQuit, Game* g) {
     const char* overline = g->net.active
         ? "NGA-STRIKE  //  FIELD MANUAL  //  LIVE"
         : "NGA-STRIKE  //  FIELD MANUAL";
-    DrawText(overline, (int)panel.x + 28, (int)panel.y + 20, 12,
+    DrawText(overline, (int)panel.x + 28, (int)panel.y + 18, 12,
              (Color){ 158, 166, 180, 235 });
-    DrawText("SETTINGS", (int)panel.x + 28, (int)panel.y + 34, 40, RAYWHITE);
+    DrawText("SETTINGS", (int)panel.x + 28, (int)panel.y + 32, 40, RAYWHITE);
     if (g->net.active) {
         int bx = (int)panel.x + 28 + MeasureText("SETTINGS", 40) + 14;
-        DrawRectangleRounded((Rectangle){ (float)bx, panel.y + 46, 48, 20 }, 0.3f, 8, accent);
-        DrawText("LIVE", bx + 9, (int)panel.y + 50, 12, (Color){ 28, 24, 14, 255 });
+        DrawRectangleRounded((Rectangle){ (float)bx, panel.y + 44, 48, 20 }, 0.3f, 8, accent);
+        DrawText("LIVE", bx + 9, (int)panel.y + 48, 12, (Color){ 28, 24, 14, 255 });
     }
 
     const char* perf = TextFormat("FPS %d   %.1f MS", GetFPS(), GetFrameTime() * 1000.0f);
-    DrawText(perf, (int)(panel.x + panelW - 28 - MeasureText(perf, 13)), (int)panel.y + 22, 13,
-             (Color){ 158, 170, 186, 220 });
+    DrawText(perf, (int)(panel.x + panelW - 28 - MeasureText(perf, 13)),
+             (int)panel.y + 20, 13, (Color){ 158, 170, 186, 220 });
     char mapLine[96];
     if (g->world.mode == WORLD_CLASSIC) {
         snprintf(mapLine, sizeof(mapLine), "MAP  CLASSIC  //  %d BOXES", g->world.boxCount);
@@ -564,52 +1025,50 @@ void UI_DrawPauseMenu(bool* paused, bool* shouldQuit, Game* g) {
         snprintf(mapLine, sizeof(mapLine), "MAP  %s  //  SEED %u", mn, g->world.seed);
     }
     DrawText(mapLine, (int)(panel.x + panelW - 28 - MeasureText(mapLine, 12)),
-             (int)panel.y + 44, 12, (Color){ 160, 170, 186, 210 });
+             (int)panel.y + 42, 12, (Color){ 160, 170, 186, 210 });
 
-    // Compact page tab: "C  CHEATS >" opens the solo sandbox page. Kept in
-    // the header rather than as a 17th settings row so the two 8-row columns
-    // stay balanced and mouse users can still reach it.
-    DrawRectangleRounded(cheatsTab, 0.35f, 8,
-                         cheatsHover ? (Color){ 74, 64, 38, 255 }
-                                     : (Color){ 40, 38, 33, 255 });
-    DrawRectangleRoundedLinesEx(cheatsTab, 0.35f, 8, 1.2f,
-                                cheatsHover ? accent : (Color){ 94, 88, 72, 230 });
-    DrawText("C  CHEATS >", (int)cheatsTab.x + 12, (int)cheatsTab.y + 4, 13,
-             cheatsHover ? (Color){ 255, 222, 156, 255 }
-                         : (Color){ 216, 200, 164, 235 });
+    // ---- page tabs ----
+    for (int i = 0; i <= SETTINGS_PAGE_COUNT; i++) {
+        bool active = (i == page);
+        bool hover = (i == tabHover);
+        const char* name = (i < SETTINGS_PAGE_COUNT) ? kSettingsPageNames[i] : "CHEATS >";
+        Color bg = active ? (Color){ 74, 62, 36, 255 }
+                 : hover ? (Color){ 46, 50, 60, 255 }
+                         : (Color){ 31, 34, 41, 240 };
+        Color fg = active ? (Color){ 255, 220, 150, 255 }
+                 : hover ? (Color){ 226, 230, 238, 255 }
+                         : (Color){ 170, 178, 192, 235 };
+        DrawRectangleRounded(tabs[i], 0.30f, 8, bg);
+        DrawRectangleRoundedLinesEx(tabs[i], 0.30f, 8, active ? 1.6f : 1.1f,
+                                    active ? accent : (Color){ 78, 84, 96, 220 });
+        DrawText(name, (int)(tabs[i].x + (tabs[i].width - MeasureText(name, 12)) / 2),
+                 (int)tabs[i].y + 6, 12, fg);
+    }
 
-    DrawRectangle((int)panel.x + 28, (int)panel.y + 90, (int)panelW - 56, 1,
+    DrawRectangle((int)panel.x + 28, (int)panel.y + 120, (int)panelW - 56, 1,
                   (Color){ 68, 74, 86, 255 });
-    DrawRectangle((int)panel.x + 28, (int)panel.y + 90, 64, 2, accent);
-    DrawText("01  //  SYSTEM", (int)leftX, (int)panel.y + 104, 13, accent);
-    DrawText("02  //  MATCH", (int)rightX, (int)panel.y + 104, 13, accent);
+    DrawRectangle((int)panel.x + 28, (int)panel.y + 120, 64, 2, accent);
+    DrawText("01  //  PRIMARY", (int)leftX, (int)panel.y + 132, 13, accent);
+    DrawText("02  //  SECONDARY", (int)rightX, (int)panel.y + 132, 13, accent);
 
     // ---- draw rows ----
-    const char* labels[MR_COUNT] = {
-        "RESOLUTION", "FULLSCREEN", "VSYNC", "SHADOWS", "FIELD OF VIEW",
-        "SENSITIVITY", "VOLUME", "POINT LIGHTS", "DISTANCE FOG",
-        "WORLD (NEXT MAP)", "NEW MAP (REGENERATE)", "COPY MAP SEED",
-        "AI ENEMIES", "BOTS FIGHT EACH OTHER",
-        "RESUME", "QUIT"
-    };
-    static const char* shadowNames[4] = { "OFF", "LOW", "HIGH", "ULTRA" };
-    static const char* worldNames[WORLD_MODE_COUNT] = { "CLASSIC", "RANDOM 100", "RANDOM 256" };
-    for (int i = 0; i < MR_COUNT; i++) {
-        Rectangle r = rowRects[i];
-        bool selRow = (i == msel);
+    for (int i = 0; i < n; i++) {
+        Rectangle r = rows[i];
+        int rowId = kSettingsPageItems[page][i];
+        bool selRow = (i == *msel);
         bool hover = (i == hoverRow);
-        bool isButton = (i == MR_RESUME || i == MR_QUIT ||
-                         i == MR_NEWMAP || i == MR_COPYSEED);
+        bool isButton = SettingsIsButton(rowId);
         Color bg = hover ? (Color){ 38, 42, 52, 245 } : (Color){ 30, 33, 40, 238 };
         if (selRow) bg = (Color){ 52, 58, 70, 255 };
         if (isButton) {
-            if (i == MR_QUIT)
+            if (rowId == SET_QUIT)
                 bg = selRow ? (Color){ 156, 52, 46, 255 } : (Color){ 82, 32, 30, 255 };
-            else if (i == MR_NEWMAP)
-                bg = (hostOnly) ? (Color){ 45, 46, 52, 200 }
-                   : (newMapArm ? (Color){ 168, 120, 35, 255 }
-                                : (selRow ? (Color){ 112, 86, 38, 255 } : (Color){ 64, 52, 32, 255 }));
-            else if (i == MR_COPYSEED)
+            else if (rowId == SET_NEWMAP)
+                bg = hostOnly ? (Color){ 45, 46, 52, 200 }
+                   : newMapArm ? (Color){ 168, 120, 35, 255 }
+                                : (selRow ? (Color){ 112, 86, 38, 255 }
+                                          : (Color){ 64, 52, 32, 255 });
+            else if (rowId == SET_COPYSEED)
                 bg = selRow ? (Color){ 44, 76, 104, 255 } : (Color){ 32, 52, 70, 255 };
             else
                 bg = selRow ? (Color){ 44, 92, 62, 255 } : (Color){ 32, 66, 46, 255 };
@@ -623,21 +1082,21 @@ void UI_DrawPauseMenu(bool* paused, bool* shouldQuit, Game* g) {
             DrawRectangle((int)r.x + 6, (int)r.y + 9, 3, (int)r.height - 18, accent);
 
         if (isButton) {
-            const char* bl = labels[i];
-            char copyLabel[64];
+            const char* bl = SettingsLabel(rowId);
+            char dyn[64];
             Color bc = RAYWHITE;
-            if (i == MR_NEWMAP) {
+            if (rowId == SET_NEWMAP) {
                 if (hostOnly) { bl = "NEW MAP - HOST ONLY"; bc = (Color){ 150, 152, 160, 230 }; }
                 else if (newMapArm) { bl = "CONFIRM NEW MAP - PRESS AGAIN"; bc = (Color){ 255, 232, 150, 255 }; }
-            } else if (i == MR_COPYSEED) {
+            } else if (rowId == SET_COPYSEED) {
                 if (g->world.mode == WORLD_CLASSIC || g->world.seed == 0)
-                    snprintf(copyLabel, sizeof(copyLabel), "COPY MAP SEED - CLASSIC");
+                    snprintf(dyn, sizeof(dyn), "COPY MAP SEED - CLASSIC");
                 else
-                    snprintf(copyLabel, sizeof(copyLabel), "COPY MAP SEED - %u", g->world.seed);
-                bl = copyLabel;
-            } else if (i == MR_QUIT) {
+                    snprintf(dyn, sizeof(dyn), "COPY MAP SEED - %u", g->world.seed);
+                bl = dyn;
+            } else if (rowId == SET_QUIT) {
                 bc = (Color){ 255, 208, 202, 255 };
-            } else if (i == MR_RESUME) {
+            } else if (rowId == SET_RESUME) {
                 bc = (Color){ 208, 255, 216, 255 };
             }
             DrawText(bl, (int)(r.x + (r.width - MeasureText(bl, 20)) / 2),
@@ -646,33 +1105,10 @@ void UI_DrawPauseMenu(bool* paused, bool* shouldQuit, Game* g) {
         }
 
         char val[64];
-        switch (i) {
-        case MR_RES: snprintf(val, sizeof(val), "%d x %d", kResOptions[g->set.resIndex].w, kResOptions[g->set.resIndex].h); break;
-        case MR_FULL: snprintf(val, sizeof(val), "%s", IsWindowFullscreen() ? "ON (MONITOR)" : "OFF"); break;
-        case MR_VSYNC: snprintf(val, sizeof(val), "%s", g->set.vsync ? "ON" : "OFF"); break;
-        case MR_SHADOW:
-            snprintf(val, sizeof(val), "%s",
-                     g->shadow.available ? shadowNames[g->set.shadowQuality] : "N/A");
-            break;
-        case MR_FOV: snprintf(val, sizeof(val), "%d", g->set.fov); break;
-        case MR_SENS: snprintf(val, sizeof(val), "%.4f", g->set.sens); break;
-        case MR_VOL: snprintf(val, sizeof(val), "%d%%", (int)(g->set.volume * 100)); break;
-        case MR_LIGHTS: snprintf(val, sizeof(val), "%s", g->set.pointLights ? "ON" : "OFF"); break;
-        case MR_FOG: snprintf(val, sizeof(val), "%s", g->set.fog ? "ON" : "OFF"); break;
-        case MR_WORLD: {
-            int wm = hostOnly ? (int)g->world.mode : (int)g->nextWorldMode;
-            if (wm < 0 || wm >= WORLD_MODE_COUNT) wm = 0;
-            bool pending = !hostOnly && (WorldMode)wm != g->world.mode;
-            snprintf(val, sizeof(val), "%s%s", worldNames[wm],
-                     hostOnly ? " (LIVE)" : (pending ? " (PENDING)" : ""));
-            break;
-        }
-        case MR_AI: snprintf(val, sizeof(val), "%s", hostOnly ? "HOST" : (g->set.aiEnabled ? "ON" : "OFF")); break;
-        case MR_INFIGHT: snprintf(val, sizeof(val), "%s", hostOnly ? "HOST" : (g->set.infighting ? "ON" : "OFF")); break;
-        default: val[0] = 0; break;
-        }
+        SettingsValue(g, rowId, hostOnly, val, sizeof(val));
         int labelY = (int)(r.y + (r.height - 18) / 2);
-        DrawText(labels[i], (int)r.x + 16, labelY, 18, (Color){ 215, 218, 226, 255 });
+        DrawText(SettingsLabel(rowId), (int)r.x + 16, labelY, 18,
+                 (Color){ 215, 218, 226, 255 });
         int vw = MeasureText(val, 18);
         int valueRight = (int)(r.x + r.width - 96);
         DrawText(val, valueRight - vw, labelY, 18,
@@ -682,9 +1118,12 @@ void UI_DrawPauseMenu(bool* paused, bool* shouldQuit, Game* g) {
         DrawText(">", (int)(r.x + r.width - 26), labelY, 18, arrow);
     }
 
-    // ---- footer ----
-    DrawText("UP/DOWN SELECT   LEFT/RIGHT CHANGE   ENTER ACTIVATE   C CHEATS   ESC RESUME",
-             (int)panel.x + 28, (int)(panel.y + panelH - 27), 13,
+    // ---- footer: contextual help + key legend ----
+    const char* help = SettingsHelp(kSettingsPageItems[page][*msel]);
+    DrawText(help, (int)leftX, (int)(panel.y + panelH - 54), 13,
+             (Color){ 196, 204, 218, 235 });
+    DrawText("TAB / 1-4 PAGE   UP/DOWN SELECT   LEFT/RIGHT CHANGE   ENTER ACTIVATE   C CHEATS   ESC RESUME",
+             (int)leftX, (int)(panel.y + panelH - 27), 13,
              (Color){ 168, 175, 188, 225 });
     const char* state = g->net.active ? "WORLD LIVE" : "PAUSED";
     DrawText(state, (int)(panel.x + panelW - 28 - MeasureText(state, 12)),
@@ -721,7 +1160,8 @@ void UI_DrawHeadshotBanner(float timer, int streak, int totalHeadshots) {
 
 // LAN multiplayer overlay: status line, scoreboard, kill feed, name tags and
 // the respawn overlay. No-op in single-player (net->active == false).
-void UI_DrawNetHud(const NetState* net, Camera3D cam, float gameTime, int myKills) {
+void UI_DrawNetHud(const NetState* net, Camera3D cam, float gameTime, int myKills,
+                   bool killFeed) {
     if (!net->active) return;
     int sw = GetScreenWidth(), sh = GetScreenHeight();
     (void)gameTime;
@@ -769,7 +1209,7 @@ void UI_DrawNetHud(const NetState* net, Camera3D cam, float gameTime, int myKill
 
     // ---- kill feed (right, below the scoreboard) ----
     int fy = y + 26 * NET_MAX_PLAYERS + 14;
-    for (int i = 0; i < NET_FEED_LINES; i++) {
+    for (int i = 0; killFeed && i < NET_FEED_LINES; i++) {
         const NetFeedLine* f = &net->feed[i];
         if (f->timer <= 0 || !f->text[0]) continue;
         float a = ClampF(f->timer / 1.2f, 0.0f, 1.0f);

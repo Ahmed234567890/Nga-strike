@@ -157,7 +157,7 @@ static float EnemyGunBurstGap(int gun) {
 }
 
 static void Enemy_PlayGunSound(const Audio* audio, const Enemy* e, float scale) {
-    if (!audio) return;
+    if (!audio || !audio->weaponSounds) return;
     if (e->gun == ENEMY_GUN_SNIPER) {
         PlaySoundPitched(audio->shotSniper, (0.96f + RandomFloat() * 0.05f) * scale);
     } else if (e->gun == ENEMY_GUN_SMG) {
@@ -295,6 +295,17 @@ void Enemy_SetActiveAll(Enemy* enemies, int count, bool active) {
     }
 }
 
+void Enemy_SetActiveCount(Enemy* enemies, int count, int activeCount, bool active) {
+    if (activeCount < 0) activeCount = 0;
+    if (activeCount > count) activeCount = count;
+    Enemy_SetActiveAll(enemies, count, active);
+    for (int i = activeCount; i < count; i++) {
+        enemies[i].alive = false;
+        enemies[i].health = 0;
+        enemies[i].respawnTimer = 1e9f;
+    }
+}
+
 void Enemy_AlertAll(Enemy* enemies, int count, Vector3 gunPos, float radius) {
     for (int i = 0; i < count; i++) {
         if (!enemies[i].alive) continue;
@@ -359,12 +370,15 @@ static void Enemy_BeginReload(Enemy* e) {
     e->aimTimer = 0.0f;
 }
 
-void Enemy_UpdateAll(Enemy* enemies, int count, EnemyTarget* targets, int targetCount,
+void Enemy_UpdateAll(Enemy* enemies, int count, int activeCount,
+                     EnemyTarget* targets, int targetCount,
                      const Box* boxes, int boxCount, const WorldMap* world,
                      float mapLimit, const Vector3* spawns, int spawnCount,
                      Audio* audio, float dt, DamageIndicator* dmgInds, int maxDmgInds,
                      float* damageFlashOut, float gameTime) {
     if (targetCount < 1) return;
+    if (activeCount < 0) activeCount = 0;
+    if (activeCount > count) activeCount = count;
     float ramp = 1.0f + ClampF(gameTime / 60.0f * 0.08f, 0.0f, 0.6f);
 
     // count alive for pack tactics
@@ -373,6 +387,7 @@ void Enemy_UpdateAll(Enemy* enemies, int count, EnemyTarget* targets, int target
 
     for (int i = 0; i < count; i++) {
         Enemy* e = &enemies[i];
+        if (i >= activeCount) { e->alive = false; continue; }
         if (e->hurtTimer > 0) e->hurtTimer -= dt;
         if (e->flinchTimer > 0) e->flinchTimer -= dt;
         if (e->muzzleFlash > 0) e->muzzleFlash -= dt;
@@ -396,7 +411,9 @@ void Enemy_UpdateAll(Enemy* enemies, int count, EnemyTarget* targets, int target
                 e->reloadPhase = 0.0f;
                 e->magAmmo = e->magSize;
                 e->shootTimer = fmaxf(e->shootTimer, 0.18f);
-                if (audio) PlaySoundPitched(audio->reload, e->gun == ENEMY_GUN_SNIPER ? 0.82f : 1.05f);
+                if (audio && audio->weaponSounds)
+                    PlaySoundPitched(audio->reload,
+                                     e->gun == ENEMY_GUN_SNIPER ? 0.82f : 1.05f);
             }
             e->aimTimer = 0;
         }
@@ -541,7 +558,8 @@ void Enemy_UpdateAll(Enemy* enemies, int count, EnemyTarget* targets, int target
         float meleeCd = (e->role == ROLE_RUSHER) ? ENEMY_MELEE_CD * 0.65f : ENEMY_MELEE_CD;
         if (!dead && e->windupTimer <= 0 && dist < meleeRange + 0.9f && e->meleeCd <= 0) {
             e->windupTimer = 0.32f; // telegraph
-            PlaySoundPitched(audio->shotAKR, 1.6f + RandomFloat() * 0.2f);
+            if (audio->weaponSounds)
+                PlaySoundPitched(audio->shotAKR, 1.6f + RandomFloat() * 0.2f);
         }
         if (e->windupTimer > 0 && e->windupTimer - dt <= 0) {
             // strike moment

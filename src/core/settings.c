@@ -22,6 +22,44 @@ void Settings_Default(Settings* s) {
     s->infighting = false;  // preserve the original bots-vs-players behavior
     s->worldMode = 0;       // CLASSIC
     s->worldSeed = 1u;
+
+    // Video defaults preserve the pre-menu look exactly.
+    s->fpsLimit = 0;        // uncapped
+    s->msaa = true;         // match the historical FLAG_MSAA_4X_HINT build
+    s->lampShadows = true;
+    s->fogDensity = 1;
+    s->exposure = 100;
+    s->contrast = 100;
+    s->saturation = 100;
+    s->crosshair = 0;
+    s->showFps = true;
+    s->viewBob = true;
+    s->cameraShake = true;
+    s->weaponSway = true;
+    s->viewmodel = true;
+
+    s->hitMarkers = true;
+    s->damageNumbers = true;
+    s->damageIndicators = true;
+    s->headshotBanner = true;
+    s->lowHpVignette = true;
+    s->screenFlash = true;
+    s->vignette = true;
+    s->killFeed = true;
+
+    s->sfxVolume = 1.0f;
+    s->footstepSounds = true;
+    s->weaponSounds = true;
+    s->hitSounds = true;
+    s->enemySounds = true;
+    s->explosionSounds = true;
+    s->pickupSounds = true;
+
+    s->invertY = false;
+    s->adsMode = 0;         // hold
+    s->adsSens = 100;
+    s->sprintMode = 0;      // hold
+    s->botCount = MAX_ENEMIES;
 }
 
 void Settings_Load(Settings* s, const char* path) {
@@ -48,6 +86,39 @@ void Settings_Load(Settings* s, const char* path) {
         else if (!strcmp(key, "infighting")) s->infighting = (iv != 0);
         else if (!strcmp(key, "world")) s->worldMode = iv;
         else if (!strcmp(key, "worldseed")) s->worldSeed = (uint32_t)strtoul(val, NULL, 10);
+        else if (!strcmp(key, "fpslimit")) s->fpsLimit = iv;
+        else if (!strcmp(key, "msaa")) s->msaa = (iv != 0);
+        else if (!strcmp(key, "lampshadows")) s->lampShadows = (iv != 0);
+        else if (!strcmp(key, "fogdensity")) s->fogDensity = iv;
+        else if (!strcmp(key, "exposure")) s->exposure = iv;
+        else if (!strcmp(key, "contrast")) s->contrast = iv;
+        else if (!strcmp(key, "saturation")) s->saturation = iv;
+        else if (!strcmp(key, "crosshair")) s->crosshair = iv;
+        else if (!strcmp(key, "showfps")) s->showFps = (iv != 0);
+        else if (!strcmp(key, "viewbob")) s->viewBob = (iv != 0);
+        else if (!strcmp(key, "camerashake")) s->cameraShake = (iv != 0);
+        else if (!strcmp(key, "weaponsway")) s->weaponSway = (iv != 0);
+        else if (!strcmp(key, "viewmodel")) s->viewmodel = (iv != 0);
+        else if (!strcmp(key, "hitmarkers")) s->hitMarkers = (iv != 0);
+        else if (!strcmp(key, "damagenumbers")) s->damageNumbers = (iv != 0);
+        else if (!strcmp(key, "damageindicators")) s->damageIndicators = (iv != 0);
+        else if (!strcmp(key, "headshotbanner")) s->headshotBanner = (iv != 0);
+        else if (!strcmp(key, "lowhpvignette")) s->lowHpVignette = (iv != 0);
+        else if (!strcmp(key, "screenflash")) s->screenFlash = (iv != 0);
+        else if (!strcmp(key, "vignette")) s->vignette = (iv != 0);
+        else if (!strcmp(key, "killfeed")) s->killFeed = (iv != 0);
+        else if (!strcmp(key, "sfxvolume")) s->sfxVolume = fv;
+        else if (!strcmp(key, "footstepsounds")) s->footstepSounds = (iv != 0);
+        else if (!strcmp(key, "weaponsounds")) s->weaponSounds = (iv != 0);
+        else if (!strcmp(key, "hitsounds")) s->hitSounds = (iv != 0);
+        else if (!strcmp(key, "enemysounds")) s->enemySounds = (iv != 0);
+        else if (!strcmp(key, "explosionsounds")) s->explosionSounds = (iv != 0);
+        else if (!strcmp(key, "pickupsounds")) s->pickupSounds = (iv != 0);
+        else if (!strcmp(key, "inverty")) s->invertY = (iv != 0);
+        else if (!strcmp(key, "adsmode")) s->adsMode = iv;
+        else if (!strcmp(key, "adssens")) s->adsSens = iv;
+        else if (!strcmp(key, "sprintmode")) s->sprintMode = iv;
+        else if (!strcmp(key, "botcount")) s->botCount = iv;
     }
     fclose(f);
 
@@ -60,6 +131,25 @@ void Settings_Load(Settings* s, const char* path) {
     if (s->fov > 110) s->fov = 110;
     s->sens = ClampF(s->sens, 0.0005f, 0.02f);
     s->volume = ClampF(s->volume, 0.0f, 1.0f);
+
+    if (s->fpsLimit != 0 && s->fpsLimit != 30 && s->fpsLimit != 60 &&
+        s->fpsLimit != 120 && s->fpsLimit != 144 && s->fpsLimit != 240)
+        s->fpsLimit = 0;
+    if (s->fogDensity < 0 || s->fogDensity > 2) s->fogDensity = 1;
+    if (s->exposure < 80) s->exposure = 80;
+    if (s->exposure > 120) s->exposure = 120;
+    if (s->contrast < 80) s->contrast = 80;
+    if (s->contrast > 120) s->contrast = 120;
+    if (s->saturation < 80) s->saturation = 80;
+    if (s->saturation > 120) s->saturation = 120;
+    if (s->crosshair < 0 || s->crosshair > 3) s->crosshair = 0;
+    s->sfxVolume = ClampF(s->sfxVolume, 0.0f, 1.0f);
+    if (s->adsMode < 0 || s->adsMode > 1) s->adsMode = 0;
+    if (s->adsSens < 50) s->adsSens = 50;
+    if (s->adsSens > 150) s->adsSens = 150;
+    if (s->sprintMode < 0 || s->sprintMode > 1) s->sprintMode = 0;
+    if (s->botCount < 2) s->botCount = 2;
+    if (s->botCount > MAX_ENEMIES) s->botCount = MAX_ENEMIES;
 }
 
 void Settings_Save(const Settings* s, const char* path) {
@@ -78,5 +168,38 @@ void Settings_Save(const Settings* s, const char* path) {
     fprintf(f, "infighting %d\n", s->infighting ? 1 : 0);
     fprintf(f, "world %d\n", s->worldMode);
     fprintf(f, "worldseed %u\n", s->worldSeed);
+    fprintf(f, "fpslimit %d\n", s->fpsLimit);
+    fprintf(f, "msaa %d\n", s->msaa ? 1 : 0);
+    fprintf(f, "lampshadows %d\n", s->lampShadows ? 1 : 0);
+    fprintf(f, "fogdensity %d\n", s->fogDensity);
+    fprintf(f, "exposure %d\n", s->exposure);
+    fprintf(f, "contrast %d\n", s->contrast);
+    fprintf(f, "saturation %d\n", s->saturation);
+    fprintf(f, "crosshair %d\n", s->crosshair);
+    fprintf(f, "showfps %d\n", s->showFps ? 1 : 0);
+    fprintf(f, "viewbob %d\n", s->viewBob ? 1 : 0);
+    fprintf(f, "camerashake %d\n", s->cameraShake ? 1 : 0);
+    fprintf(f, "weaponsway %d\n", s->weaponSway ? 1 : 0);
+    fprintf(f, "viewmodel %d\n", s->viewmodel ? 1 : 0);
+    fprintf(f, "hitmarkers %d\n", s->hitMarkers ? 1 : 0);
+    fprintf(f, "damagenumbers %d\n", s->damageNumbers ? 1 : 0);
+    fprintf(f, "damageindicators %d\n", s->damageIndicators ? 1 : 0);
+    fprintf(f, "headshotbanner %d\n", s->headshotBanner ? 1 : 0);
+    fprintf(f, "lowhpvignette %d\n", s->lowHpVignette ? 1 : 0);
+    fprintf(f, "screenflash %d\n", s->screenFlash ? 1 : 0);
+    fprintf(f, "vignette %d\n", s->vignette ? 1 : 0);
+    fprintf(f, "killfeed %d\n", s->killFeed ? 1 : 0);
+    fprintf(f, "sfxvolume %.3f\n", s->sfxVolume);
+    fprintf(f, "footstepsounds %d\n", s->footstepSounds ? 1 : 0);
+    fprintf(f, "weaponsounds %d\n", s->weaponSounds ? 1 : 0);
+    fprintf(f, "hitsounds %d\n", s->hitSounds ? 1 : 0);
+    fprintf(f, "enemysounds %d\n", s->enemySounds ? 1 : 0);
+    fprintf(f, "explosionsounds %d\n", s->explosionSounds ? 1 : 0);
+    fprintf(f, "pickupsounds %d\n", s->pickupSounds ? 1 : 0);
+    fprintf(f, "inverty %d\n", s->invertY ? 1 : 0);
+    fprintf(f, "adsmode %d\n", s->adsMode);
+    fprintf(f, "adssens %d\n", s->adsSens);
+    fprintf(f, "sprintmode %d\n", s->sprintMode);
+    fprintf(f, "botcount %d\n", s->botCount);
     fclose(f);
 }

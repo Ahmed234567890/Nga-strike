@@ -98,14 +98,14 @@ int main(int argc, char** argv) {
 
     // Uncapped by default (no VSYNC flag, target 0); the settings menu can
     // enable VSYNC, which we honor here at window creation.
-    SetConfigFlags(FLAG_MSAA_4X_HINT | FLAG_WINDOW_RESIZABLE |
+    SetConfigFlags((st.msaa ? FLAG_MSAA_4X_HINT : 0) | FLAG_WINDOW_RESIZABLE |
                    (st.vsync ? FLAG_VSYNC_HINT : 0));
     InitWindow(winW, winH, "Nga-Strike");
     if (st.fullscreen) ToggleFullscreen();
     InitAudioDevice();
     SetExitKey(KEY_NULL);
     DisableCursor();
-    SetTargetFPS(0); // uncapped
+    SetTargetFPS(st.fpsLimit); // 0 = uncapped
     SetRandomSeed((unsigned int)time(NULL));
 
     Game g;

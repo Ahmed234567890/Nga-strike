@@ -84,7 +84,7 @@ static int RunFrames(Enemy* e, EnemyTarget* t, const WorldMap* m, int frames,
     int sawNav = 0;
     for (int i = 0; i < frames; i++) {
         float dt = 1.0f / 60.0f;
-        Enemy_UpdateAll(e, 1, t, 1, m->boxes, m->boxCount, m, m->limit,
+        Enemy_UpdateAll(e, 1, 1, t, 1, m->boxes, m->boxCount, m, m->limit,
                         m->enemySpawns, m->enemySpawnCount, NULL, dt, inds, 4,
                         damageFlash, (float)i * dt);
         if (e->navActive) {

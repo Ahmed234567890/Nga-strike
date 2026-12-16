@@ -71,6 +71,8 @@ typedef struct {
     bool  fogEnabled;
     Vector3 fogColor;
     float fogStart, fogRange, fogMax;
+    bool  lampShadows;    // trace lamp visibility rays (sun stays governed by enabled)
+    float exposure, contrast, saturation; // world grade multipliers
 
     unsigned int litProg;   // forward lighting + ray-traced visibility
     int litLocs[32];
@@ -87,6 +89,7 @@ typedef struct {
     int locAmbGnd;
     int locCamPos;
     int locShadowOn;
+    int locLampShadowOn;
     int locQuality;
     int locBlockerTex;
     int locBvhNodes;
@@ -117,6 +120,12 @@ void Shadow_SetWorldLimit(ShadowMap* s, float limit);
 
 // Quality tier. quality 0 disables visibility rays, not lighting.
 void Shadow_SetQuality(ShadowMap* s, int quality);
+
+// World grade around the historical defaults (1.0 = unchanged) and the
+// optional lamp visibility rays. Sun visibility is still governed by
+// Shadow_SetQuality / the enabled flag.
+void Shadow_SetGrade(ShadowMap* s, float exposure, float contrast, float saturation);
+void Shadow_SetLampShadows(ShadowMap* s, bool on);
 
 // Upload this frame's blockers. Called once before the lit pass; the boxes are
 // packed into a BVH and read with texelFetch, so there is no uniform-array size

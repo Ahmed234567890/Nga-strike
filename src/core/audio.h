@@ -18,6 +18,13 @@ typedef struct {
     Sound pickup;     // may alias missing hit -> fallback at play time
     Sound shotSounds[WEAPON_COUNT];
     float masterVolume;
+    float sfxVolume;      // per-sound gain applied by Audio_SetVolumes
+    bool footstepSounds;
+    bool weaponSounds;
+    bool hitSounds;
+    bool enemySounds;
+    bool explosionSounds;
+    bool pickupSounds;
 } Audio;
 
 void Audio_Init(Audio* audio);
@@ -39,6 +46,7 @@ void Audio_PlayHelmetPing(Audio* a);
 void Audio_PlayReloadClick(Audio* a, float pitch);
 void Audio_PlayExplosion(Audio* a);
 void Audio_PlayEnemyHurt(Audio* a, float pitch);
+void Audio_PlayEnemyDie(Audio* a, float pitch);
 void Audio_PlayPickup(Audio* a, float pitch);
 
 #endif // AUDIO_H
