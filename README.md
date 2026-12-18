@@ -14,7 +14,7 @@ Play solo against AI enemies, or jump into a LAN match with up to 4 players — 
 - **Explosive barrels** — shoot them to clear a room. The blast is a layered GTA-style effect: a CC0 fire/smoke flipbook, additive rolling fire and glow, buoyant smoke, a ground dust collar and shockwave ring, tumbling metal debris, ember streaks, a strong flickering blast light, a brief screen flash and a flat soot scorch. They hurt you too.
 - **Pickups** — health and ammo crates that respawn on a timer. Random cities scatter them through sites and around the road network, and generation checks that every one is reachable.
 - **Movement** — sprint, jump, aim-down-sights with per-weapon world FOV and sensitivity, and a spawn shield after respawning. The first-person gun keeps its own fixed FOV, so the ADS world zoom does not balloon the model.
-- **Rendering** — a forward lit lighting engine (off / low / high / ultra) with **per-pixel ray-traced shadows**: the sun traces MC-style jittered rays through nearby world AABBs (two within 46 m, one farther out), and every barrel lamp, street lamp and accent flood traces one ray against the same blockers. There are no shadow maps or cube atlases. Collision boxes, Classic tree canopies, barrels, enemies, remote players, ragdolls and the local player body are uploaded each frame; the barrel that owns a lamp is skipped so its own lid cannot swallow the pool. The engine also has GGX specular, hemisphere ambient, contact AO, height/distance fog and filmic tone mapping. Also particles, tracers, bullet decals, layered barrel explosions and fully modelled first-person viewmodels with articulated hands, slide/bolt/reload/switch animation. The sky sun and its glow track the traced sun, so the visible sun always matches the shadows. Bots outside the view frustum are culled and distant bots use a cheaper model.
+- **Rendering** — a forward lit lighting engine (off / low / high / ultra) with **per-pixel ray-traced shadows**: the sun traces MC-style jittered rays through nearby world AABBs (two within 46 m, one farther out), and every barrel lamp, street lamp and accent flood traces one ray against the same blockers. There are no shadow maps or cube atlases. Collision boxes, Classic tree canopies, barrels, enemies, remote players, ragdolls and the local player body are uploaded each frame; people use split head/torso/legs boxes and ragdolls use pelvis/chest/head/thigh/shin boxes so actor shadows read as silhouettes rather than one solid rectangle. The barrel that owns a lamp is skipped so its own lid cannot swallow the pool. The engine also has GGX specular, hemisphere ambient, contact AO, height/distance fog and filmic tone mapping. Also particles, tracers, bullet decals, layered barrel explosions and fully modelled first-person viewmodels with articulated hands, slide/bolt/reload/switch animation. The sky sun and its glow track the traced sun, so the visible sun always matches the shadows. Bots outside the view frustum are culled and distant bots use a cheaper model.
 - **HUD** — a top-left match strip (kills, score, timer and the live map name), a bottom-left vitals panel with a 16-segment health bar, wound state and spawn-shield countdown, and a bottom-right weapon block with ammo-state slot tabs, a large magazine/reserve readout, magazine bar and staged reload progress. Hitmarkers, headshot banners and directional damage indicators sit on top.
 - **Deep settings** — a tabbed VIDEO/AUDIO/GAMEPLAY/MATCH menu with frame cap, MSAA, lamp shadows, fog density, brightness/contrast/saturation, crosshair styles, SFX gain and per-category mutes, hold-or-toggle ADS/sprint, ADS sensitivity, view bob/sway/shake/viewmodel gates, HUD/feedback switches and a 2–6 bot count. Everything applies live except MSAA, which needs a restart; all defaults keep the original look and feel.
 
@@ -341,8 +341,8 @@ build self-contained.
   **HIGH/ULTRA**, and one jittered ray farther out. The tiny tangent jitter
   softens silhouette edges the way MC's shade pass does; the diffuse term uses
   `pow(ndl, 0.78)` for a softer terminator. **ULTRA** keeps all nearby blockers
-  (up to 128), **HIGH** the nearest 64 and **LOW** the nearest 16.
-- The rays are accelerated by a per-frame SAH BVH packed into a 2×256 RGBA32F
+  (up to 208), **HIGH** the nearest 64 and **LOW** the nearest 16.
+- The rays are accelerated by a per-frame SAH BVH packed into a 2×512 RGBA32F
   texture. The shader walks it stacklessly and both jittered sun rays share one
   traversal, so each ray only slab-tests the clusters and leaves it can reach.
   Buildings and window grids are frustum-culled and the flat ground is drawn
@@ -356,8 +356,11 @@ build self-contained.
   uploaded as a sun-only blocker, so the lamp never shadows its own pool.
 - Blockers are refreshed every frame: nearby collision boxes, Classic tree
   trunks/canopies and the antenna beacon, plus barrels, enemies, remote
-  players, ragdolls and the local player body. Moving actors therefore cast
-  both sun shadows and lamp-pool shadows.
+  players, ragdolls and the local player body. People upload 4 pose-fitted
+  boxes (two legs, torso, head; facing/cover/walk aware), and ragdolls upload 7
+  boxes (pelvis, chest, head, thighs, shins) from their simulated poses. Moving
+  actors therefore cast both sun shadows and lamp-pool silhouettes instead of a
+  single full-body rectangle.
 - Lighting also includes GGX specular highlights, hemisphere sky/ground
   ambient, a cheap contact-AO term, height/distance fog and filmic tone
   mapping with a warm key/cool fill balance. The blocky art style is
@@ -406,7 +409,7 @@ Settings are stored in `nga.cfg` next to the game and saved whenever a persisted
 | VSYNC | on / off (uncapped when off) |
 | FPS limit | UNCAPPED / 30 / 60 / 120 / 144 / 240 |
 | Anti-aliasing | 4× MSAA on/off; applied on the next launch |
-| Shadows | off / low (1 ray, 16 blockers) / high (2 rays, 64) / ultra (2 rays, 128) |
+| Shadows | off / low (1 ray, 16 blockers) / high (2 rays, 64) / ultra (2 rays, 208) |
 | Lamp shadows | on / off — off keeps the lamps lit but drops their visibility rays (sun rays are controlled by **Shadows**) |
 | Point Lights | on / off |
 | Distance Fog | on / off |

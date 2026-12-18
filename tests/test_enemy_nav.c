@@ -1,5 +1,6 @@
 #include "ai/enemy.h"
 #include "world/world.h"
+#include "player/player.h"
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -182,11 +183,83 @@ static void TestActiveCountTransitions(void) {
     printf("test_enemy_nav: bot cap preserves active squad and parks extras\n");
 }
 
+static void TestShadowSilhouette(void) {
+    static Enemy e[2];
+    Enemy_InitAll(e, 1, NULL, 0);
+    e[0].facing = 0.0f;
+    e[0].walkPhase = 0.0f;
+    e[0].aimTimer = 0.0f;
+    e[0].burstLeft = 0;
+    e[0].state = E_PATROL;
+    e[0].position = (Vector3){ 5.0f, 0.9f, -3.0f };
+
+    Box parts[8];
+    int n = Enemy_GatherShadowBoxes(&e[0], parts, 8);
+    CHECK(n == 4, "enemy silhouette should have 4 boxes, got %d", n);
+    float minY = 1e9f, maxY = -1e9f, minX = 1e9f, maxX = -1e9f;
+    for (int i = 0; i < n; i++) {
+        CHECK(parts[i].halfExtents.x > 0.0f && parts[i].halfExtents.y > 0.0f &&
+              parts[i].halfExtents.z > 0.0f,
+              "enemy shadow part %d has degenerate extents", i);
+        minY = fminf(minY, parts[i].center.y - parts[i].halfExtents.y);
+        maxY = fmaxf(maxY, parts[i].center.y + parts[i].halfExtents.y);
+        minX = fminf(minX, parts[i].center.x - parts[i].halfExtents.x);
+        maxX = fmaxf(maxX, parts[i].center.x + parts[i].halfExtents.x);
+    }
+    CHECK(minY > -0.05f && minY < 0.10f, "enemy feet not at ground: %.2f", minY);
+    CHECK(maxY > 1.80f && maxY < 1.95f, "enemy head height wrong: %.2f", maxY);
+    CHECK(maxX - minX > 0.45f && maxX - minX < 0.65f,
+          "enemy silhouette width wrong: %.2f", maxX - minX);
+
+    // Leg boxes sit apart horizontally when facing +Z, and separate along Z
+    // after a 90 degree turn.
+    CHECK(parts[0].center.x < parts[1].center.x,
+          "enemy legs collapsed into one column");
+    e[0].facing = PI * 0.5f;
+    n = Enemy_GatherShadowBoxes(&e[0], parts, 8);
+    CHECK(n == 4 && fabsf(parts[0].center.x - parts[1].center.x) < 0.01f &&
+          fabsf(parts[0].center.z - parts[1].center.z) > 0.15f,
+          "enemy silhouette did not rotate with facing");
+
+    // Cover crouch lowers the silhouette; dead bots emit no blockers.
+    float headY = parts[3].center.y;
+    e[0].state = E_COVER;
+    n = Enemy_GatherShadowBoxes(&e[0], parts, 8);
+    CHECK(n == 4 && parts[3].center.y < headY - 0.10f,
+          "enemy cover crouch did not lower shadow parts");
+    CHECK(Enemy_GatherShadowBoxes(&e[0], parts, 2) == 2,
+          "enemy silhouette ignored max count");
+    CHECK(Enemy_GatherShadowBoxes(&e[0], parts, 0) == 0,
+          "enemy silhouette ignored zero max");
+    e[0].alive = false;
+    CHECK(Enemy_GatherShadowBoxes(&e[0], parts, 8) == 0,
+          "dead enemy emitted shadow blockers");
+
+    // Local player silhouette: same split body, feet-anchored.
+    static Player p;
+    Player_Init(&p);
+    p.position = (Vector3){ -2.0f, 0.0f, 4.0f };
+    Box pb[8];
+    int pn = Player_GatherShadowBoxes(&p, 0.0f, pb, 8);
+    CHECK(pn == 4, "player silhouette should have 4 boxes, got %d", pn);
+    CHECK(fabsf(pb[1].center.x - pb[0].center.x) > 0.2f,
+          "player legs collapsed");
+    CHECK(pb[3].center.y + pb[3].halfExtents.y > 1.85f,
+          "player head too low");
+    p.position = (Vector3){ 0.0f, 0.0f, 0.0f };
+    p.health = 0.0f;
+    CHECK(Player_GatherShadowBoxes(&p, 0.0f, pb, 8) == 0,
+          "dead local player emitted shadow blockers");
+
+    printf("test_enemy_nav: pose-fitted actor shadows split into head/torso/legs\n");
+}
+
 int main(void) {
     SetTraceLogCallback(CaptureLog);
     TestStuckInDeadEnd();
     TestOpenFieldKeepsLocalSteering();
     TestActiveCountTransitions();
+    TestShadowSilhouette();
     if (failures) {
         fprintf(stderr, "test_enemy_nav: %d failure(s)\n", failures);
         return 1;

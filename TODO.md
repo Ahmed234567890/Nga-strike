@@ -258,8 +258,11 @@
 - [ ] Lamp rays still share the camera's global blocker list. A per-lamp
       nearby set would cut shader work on large maps but needs a second
       blocker layout
-- [ ] Dynamic shadows use one AABB per actor (ragdolls use the pelvis box
-      only); full pose-fitted blockers are deferred
+- [x] Dynamic shadows split into pose-fitted silhouettes (2026-12-18): people
+      upload 4 boxes (two legs, torso, head) and ragdolls upload 7 boxes
+      (pelvis, chest, head, thighs, shins) from simulated poses; blocker pool
+      raised to 208 leaves / 512 BVH nodes with a 96-slot actor reserve, and
+      coverage added in `test_enemy_nav`, `test_projectiles` and `test_ragdoll`
 
 ## Shadow & World Performance Pass ✅ DONE (2026-12-16)
 - [x] Replaced the shader's linear blocker loop with a per-frame SAH BVH in a
@@ -407,11 +410,11 @@
 - [ ] **Settings reset/presets** — there is no in-menu reset-all or named
       preset yet; deleting `nga.cfg` resets everything. Consider per-page
       restore-to-defaults or a small preset list
-- [ ] **Actor lamp shadows are solid box silhouettes** — when a lamp is
-      directly behind the local player the 1.9 m body box can cover the whole
-      foreground pool. Splitting the silhouette into torso/head/legs boxes or
-      fading self-shadow could improve this; requires visual tuning on a real
-      GPU (Xephyr runs the full 72-face dynamic pass at 3–5 FPS)
+- [x] **Actor lamp shadows are solid box silhouettes** — fixed 2026-12-18:
+      people now cast split torso/head/legs boxes and ragdolls cast 7 pose
+      boxes, so a lamp behind the actor produces a human silhouette instead of
+      one 1.9 m column. Verified on Xephyr software GL; visual tuning on a real
+      GPU is still recommended
 - [ ] **Performance on real hardware is unmeasured** — Xephyr software GL is
       far too slow to benchmark the 24-light shader and 72 dynamic cube faces;
       measure on a GPU and consider lowering dynamic atlas resolution on low

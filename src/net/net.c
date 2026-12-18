@@ -1294,6 +1294,33 @@ void Net_Update(NetState* n, float dt, const NetLocalState* me,
 // Remote player rendering
 // ---------------------------------------------------------------------------
 
+static Box NetYawBox(Vector3 origin, float yaw, float lx, float ly, float lz,
+                     float hx, float hy, float hz) {
+    float c = cosf(yaw), s = sinf(yaw);
+    float ac = fabsf(c), as = fabsf(s);
+    Box b;
+    b.center.x = origin.x + lx*c + lz*s;
+    b.center.y = origin.y + ly;
+    b.center.z = origin.z - lx*s + lz*c;
+    b.halfExtents.x = ac*hx + as*hz;
+    b.halfExtents.y = hy;
+    b.halfExtents.z = as*hx + ac*hz;
+    b.color = (Color){ 0, 0, 0, 255 };
+    return b;
+}
+
+// Matches the drawn remote body: legs 0..0.84, torso 0.87..1.61, head 1.63..1.93.
+int Net_GatherPlayerShadowBoxes(const NetPeer* p, Box* out, int max) {
+    if (!p || !out || max <= 0 || !(p->flags & NETF_ALIVE)) return 0;
+    Vector3 feet = p->pos;
+    int n = 0;
+    if (n < max) out[n++] = NetYawBox(feet, p->yaw, -0.15f, 0.43f, 0.0f, 0.105f, 0.43f, 0.12f);
+    if (n < max) out[n++] = NetYawBox(feet, p->yaw,  0.15f, 0.43f, 0.0f, 0.105f, 0.43f, 0.12f);
+    if (n < max) out[n++] = NetYawBox(feet, p->yaw,  0.00f, 1.24f, 0.0f, 0.275f, 0.37f, 0.17f);
+    if (n < max) out[n++] = NetYawBox(feet, p->yaw,  0.00f, 1.78f, 0.0f, 0.15f, 0.15f, 0.14f);
+    return n;
+}
+
 static void net_draw_body_lit(const NetPeer* p, float time) {
     bool alive = (p->flags & NETF_ALIVE) != 0;
     Color suit = Net_PlayerColor(p->id);

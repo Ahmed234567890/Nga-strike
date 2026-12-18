@@ -4,6 +4,50 @@ Newest first. **Every meaningful change or event gets an entry here** — featur
 fixes, bugs found, tests, design decisions, regressions and process changes.
 Documentation rules live in [`AGENTS.md`](AGENTS.md).
 
+## 2026-12-18
+
+### Pose-fitted actor shadow silhouettes
+
+- **Actor shadow blockers are no longer single full-body AABBs.** Moving
+  actors now upload several world-space boxes fitted to their drawn pose:
+  - Local player, enemies and remote players: 4 boxes (two legs, torso, head).
+    Boxes are rotated conservatively into world AABBs around the actor's yaw
+    and feet. Enemy parts follow facing, the cover/marksman crouch and the
+    walk/melee leg swing; remote body proportions match the drawn model.
+  - Ragdolls: 7 boxes (pelvis, chest, head, both thighs, both shins) built from
+    MuJoCo body `xpos`/`xmat` and each part's box/capsule local bounds, so a
+    fallen corpse keeps its pose in the shadow. Without MuJoCo the helper is a
+    no-op returning 0.
+  - Barrels keep their cylinder-approximating single AABB and lamp-owner flag
+    behavior.
+- **Blocker pool and BVH capacity raised to fit the split silhouettes:**
+  `SHADOW_MAX_BLOCKERS` 128 -> 208, `SHADOW_MAX_BVH_NODES` 256 -> 512
+  (2x512 RGBA32F blocker/BVH texture) and both shader traversal loop bounds
+  follow the new node capacity. The gather reserves 96 slots for moving actor
+  parts (4 local + 6x4 enemies + 3x4 remote players + 8x7 ragdoll parts),
+  leaving 112 for nearby static world blockers. LOW/HIGH caps stay 16/64;
+  ULTRA keeps up to 208. Nearest-first sorting and quality caps are unchanged.
+- **Why:** a lamp directly behind the player or enemy used to cast one solid
+  rectangular column across the whole foreground pool. Separate legs, torso
+  and head produce a readable human shadow, and corpse shadow shapes now follow
+  the ragdoll pose instead of one pelvis box.
+- **Where:** new `Player_GatherShadowBoxes`, `Enemy_GatherShadowBoxes`,
+  `Net_GatherPlayerShadowBoxes` and `Ragdoll_GatherShadowBoxes` helpers drive
+  `GatherShadowBlockers` in `src/game/game.c`; shader/shadow header constants
+  updated in `src/render/shadows.[ch]`.
+- **Verification:** `ninja`, `ninja nga_strike_debug`, `ninja nga_strike_mj`,
+  `ninja check`, `ninja check-mj`, and direct `tests/test_ragdoll_mj` pass.
+  Added regression coverage for enemy/remote/local silhouettes (orientation,
+  crouch, max-count, dead actors), gathered blocker sizes/order and ragdoll
+  box counts/finite bounds/cleared slots (`test_enemy_nav`, `test_projectiles`,
+  `test_ragdoll`). Xephyr screenshots with a temporary Classic spawn patch
+  showed the local body and enemy casting split head/torso/leg silhouettes
+  instead of a solid rectangle; the spawn patch and test config were restored
+  afterwards. A two-instance host/join smoke test (`--host 7799 --no-upnp` and
+  `--join 127.0.0.1:7799`, no AI, Classic) connected as 2 players with both
+  sides reporting 92 uploaded blockers and no peer timeouts. `nga.cfg` was
+  restored to the user's local settings.
+
 ## 2026-12-16
 
 ### Rich tabbed settings menu (all options live) — `a254cf6`

@@ -825,6 +825,60 @@ bool Ragdoll_DebugPelvis(const RagdollWorld* rw, int slot, Vector3* out) {
     return true;
 }
 
+// World AABB for one simulated part. Box geoms and capsules are both reduced
+// to their local AABB, then rotated by MuJoCo's body frame so fallen limbs
+// keep their pose in the shadow. MuJoCo is Z-up and faces -Y; game space maps
+// (x, y, z) -> (x, z, -y).
+static void rag_part_shadow_box(const RagdollWorld* rw, int slot, int part,
+                                Box* out) {
+    int b = rw->bodyId[slot][part];
+    const RagPartDef* p = &RAG_PARTS[part];
+    float lc[3], lh[3];
+    if (p->capsule) {
+        lc[0] = 0.0f; lc[1] = 0.0f; lc[2] = -p->hz;
+        lh[0] = p->hx; lh[1] = p->hx; lh[2] = p->hz + p->hx;
+    } else {
+        lc[0] = p->gx; lc[1] = p->gy; lc[2] = p->gz;
+        lh[0] = p->hx; lh[1] = p->hy; lh[2] = p->hz;
+    }
+    const mjtNum* xp = &rw->d->xpos[3 * b];
+    const mjtNum* xm = &rw->d->xmat[9 * b];
+    float c[3], h[3];
+    for (int i = 0; i < 3; i++) {
+        c[i] = (float)(xp[i] + xm[i * 3 + 0] * lc[0] +
+                       xm[i * 3 + 1] * lc[1] + xm[i * 3 + 2] * lc[2]);
+        h[i] = (float)(fabs(xm[i * 3 + 0]) * lh[0] +
+                       fabs(xm[i * 3 + 1]) * lh[1] +
+                       fabs(xm[i * 3 + 2]) * lh[2]);
+    }
+    out->center = (Vector3){ c[0], c[2], -c[1] };
+    out->halfExtents = (Vector3){ h[0], h[2], h[1] };
+    out->color = (Color){ 0, 0, 0, 255 };
+}
+
+int Ragdoll_GatherShadowBoxes(const RagdollWorld* rw, int slot, Box* out,
+                              int max) {
+    if (!rw || !out || max <= 0 || slot < 0 || slot >= rw->maxSlots ||
+        !rw->slots[slot].active)
+        return 0;
+    static const int kParts[] = {
+        PART_PELVIS, PART_CHEST, PART_HEAD,
+        PART_HIP_L, PART_HIP_R, PART_KNEE_L, PART_KNEE_R,
+    };
+    int n = 0;
+    for (int i = 0; i < (int)(sizeof(kParts) / sizeof(kParts[0])) && n < max;
+         i++) {
+        Box box;
+        rag_part_shadow_box(rw, slot, kParts[i], &box);
+        if (!isfinite(box.center.x) || !isfinite(box.center.y) ||
+            !isfinite(box.center.z) || !isfinite(box.halfExtents.x) ||
+            !isfinite(box.halfExtents.y) || !isfinite(box.halfExtents.z))
+            continue;
+        out[n++] = box;
+    }
+    return n;
+}
+
 #else // !NGA_WITH_MUJOCO
 
 RagdollWorld* Ragdoll_Create(const WorldMap* world, int slots) {
@@ -869,6 +923,11 @@ bool Ragdoll_ApplyImpulse(RagdollWorld* rw, int slot, Vector3 hitPos,
 bool Ragdoll_DebugPelvis(const RagdollWorld* rw, int slot, Vector3* out) {
     (void)rw; (void)slot; (void)out;
     return false;
+}
+int Ragdoll_GatherShadowBoxes(const RagdollWorld* rw, int slot, Box* out,
+                              int max) {
+    (void)rw; (void)slot; (void)out; (void)max;
+    return 0;
 }
 
 #endif // NGA_WITH_MUJOCO

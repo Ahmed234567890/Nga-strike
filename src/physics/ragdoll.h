@@ -54,4 +54,10 @@ bool Ragdoll_ApplyImpulse(RagdollWorld* rw, int slot, Vector3 hitPos,
 // Test/diagnostic hook. Returns false when the slot is not active.
 bool Ragdoll_DebugPelvis(const RagdollWorld* rw, int slot, Vector3* out);
 
+// Pose-fitted shadow blockers for an active ragdoll: pelvis, chest, head,
+// thighs and shins as world-space AABBs built from the simulated body poses.
+// Returns the number of boxes written (0 for inactive slots / without MuJoCo).
+int Ragdoll_GatherShadowBoxes(const RagdollWorld* rw, int slot, Box* out,
+                              int max);
+
 #endif

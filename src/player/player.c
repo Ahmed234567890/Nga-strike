@@ -203,6 +203,37 @@ void Player_Update(Player* p, const Box* boxes, int boxCount, float mapLimit, fl
     if (speedOut) *speedOut = hSpeed;
 }
 
+// World-space AABB for a box authored in an actor's yaw-rotated local frame.
+// The center rotates exactly; the half extents grow conservatively so the
+// result always contains the rotated part.
+static Box PlayerYawBox(Vector3 origin, float yaw, float lx, float ly, float lz,
+                        float hx, float hy, float hz) {
+    float c = cosf(yaw), s = sinf(yaw);
+    float ac = fabsf(c), as = fabsf(s);
+    Box b;
+    b.center.x = origin.x + lx*c + lz*s;
+    b.center.y = origin.y + ly;
+    b.center.z = origin.z - lx*s + lz*c;
+    b.halfExtents.x = ac*hx + as*hz;
+    b.halfExtents.y = hy;
+    b.halfExtents.z = as*hx + ac*hz;
+    b.color = (Color){ 0, 0, 0, 255 };
+    return b;
+}
+
+// Split body silhouette: the single 0.72 x 1.9 m column hid lamps behind a
+// whole rectangle. Head/torso/legs give a readable human shadow instead.
+int Player_GatherShadowBoxes(const Player* p, float yaw, Box* out, int max) {
+    if (!p || !out || max <= 0 || p->health <= 0.0f) return 0;
+    Vector3 feet = p->position;
+    int n = 0;
+    if (n < max) out[n++] = PlayerYawBox(feet, yaw, -0.15f, 0.43f, 0.0f, 0.105f, 0.43f, 0.12f);
+    if (n < max) out[n++] = PlayerYawBox(feet, yaw,  0.15f, 0.43f, 0.0f, 0.105f, 0.43f, 0.12f);
+    if (n < max) out[n++] = PlayerYawBox(feet, yaw,  0.00f, 1.24f, 0.0f, 0.275f, 0.37f, 0.17f);
+    if (n < max) out[n++] = PlayerYawBox(feet, yaw,  0.00f, 1.78f, 0.0f, 0.15f, 0.15f, 0.14f);
+    return n;
+}
+
 // First-person legs. Drawn with the world camera inside the viewmodel
 // render target, so they plant on the real ground. Alpha fades when aiming.
 void Player_DrawLegs(const Player* p, float yaw, float bobTime, float speed,

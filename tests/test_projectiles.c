@@ -228,6 +228,53 @@ static void TestOneHitKill(void) {
     g.cheatOneHit = false;
 }
 
+static void TestShadowGatherParts(void) {
+    static Game g;
+    memset(&g, 0, sizeof(g));
+    ResetGame(&g);
+    g.world.mode = WORLD_RANDOM;
+    g.world.limit = 100.0f;
+    g.world.boxCount = 0;
+    g.camera.position = (Vector3){ 0.0f, 1.6f, -10.0f };
+    g.set.pointLights = true;
+    Enemy_InitAll(g.enemies, MAX_ENEMIES, NULL, 0);
+
+    ShadowBlocker out[SHADOW_MAX_BLOCKERS];
+    int n = 0;
+    GatherShadowBlockers(&g, out, &n);
+    CHECK(n == 4 + MAX_ENEMIES * 4,
+          "expected 4 local + %d enemy shadow parts, got %d",
+          MAX_ENEMIES * 4, n);
+    for (int i = 0; i < n; i++) {
+        CHECK(out[i].box.halfExtents.x > 0.0f &&
+              out[i].box.halfExtents.y > 0.0f &&
+              out[i].box.halfExtents.z > 0.0f,
+              "gathered shadow part %d degenerate", i);
+        CHECK(out[i].box.halfExtents.y <= 0.45f,
+              "gathered shadow part %d is still a full-body box (half %.2f)",
+              i, out[i].box.halfExtents.y);
+        if (i > 0)
+            CHECK(BlockerDistSq(&out[i - 1].box, g.camera.position) <=
+                  BlockerDistSq(&out[i].box, g.camera.position) + 1e-3f,
+                  "gathered shadow parts are not sorted nearest-first at %d", i);
+    }
+
+    static NetPeer peer;
+    memset(&peer, 0, sizeof(peer));
+    peer.pos = (Vector3){ 2.0f, 0.0f, 3.0f };
+    peer.yaw = 0.0f;
+    peer.flags = NETF_ALIVE;
+    Box remote[4];
+    int rn = Net_GatherPlayerShadowBoxes(&peer, remote, 4);
+    CHECK(rn == 4, "remote player silhouette should have 4 boxes, got %d", rn);
+    CHECK(fabsf(remote[0].center.x - remote[1].center.x) > 0.2f,
+          "remote player legs collapsed");
+    peer.flags = 0;
+    CHECK(Net_GatherPlayerShadowBoxes(&peer, remote, 4) == 0,
+          "dead remote player emitted shadow blockers");
+    printf("test_projectiles: actor shadow blockers split into body parts\n");
+}
+
 #ifdef NGA_WITH_MUJOCO
 static void TestCorpseShot(void) {
     Game g;
@@ -348,6 +395,7 @@ int main(void) {
     TestExplosionLifecycle();
     TestCheatState();
     TestOneHitKill();
+    TestShadowGatherParts();
 #ifdef NGA_WITH_MUJOCO
     TestCorpseShot();
 #else

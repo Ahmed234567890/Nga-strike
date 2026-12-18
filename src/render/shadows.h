@@ -16,8 +16,9 @@
 //
 //   * up to SHADOW_MAX_BLOCKERS world boxes near the camera (collision boxes
 //     plus classic tree canopies/masts),
-//   * barrels, enemies, remote players and ragdolls whose AABBs are uploaded
-//     every frame,
+//   * barrels plus pose-fitted actor silhouettes (head, torso, legs for
+//     people; pelvis, chest, head, thighs and shins for ragdolls) whose
+//     AABBs are uploaded every frame,
 //
 // using exactly MC's slab test. No depth map, no cube atlas, no shadow-pass
 // draw calls. The boxes are packed into an SAH BVH every frame; the shader
@@ -29,21 +30,21 @@
 //
 // LOW uses one ray over the nearest 16 blockers, HIGH uses MC's two jittered
 // rays over the nearest 64, ULTRA keeps the two rays but uploads every nearby
-// blocker (up to 128). Lamps always use one ray and are only traced when the
+// blocker (up to 208). Lamps always use one ray and are only traced when the
 // receiver is inside the light radius.
 
 #define SHADOW_MAX_LIGHTS        24
 #define SHADOW_MAX_MAP_LIGHTS    12   // stable slots: barrels, street + accent lamps
-#define SHADOW_MAX_BLOCKERS     128
-// A balanced binary BVH over 128 leaves needs at most 255 nodes; round up so
+#define SHADOW_MAX_BLOCKERS     208
+// A balanced binary BVH over 208 leaves needs at most 415 nodes; round up so
 // the texture height stays a power of two.
-#define SHADOW_MAX_BVH_NODES    256
+#define SHADOW_MAX_BVH_NODES    512
 
 typedef enum {
     SHADOW_QUAL_OFF   = 0,
     SHADOW_QUAL_LOW   = 1,   // 1 sun ray, nearest 16 blockers
     SHADOW_QUAL_HIGH  = 2,   // MC's 2 jittered rays, nearest 64
-    SHADOW_QUAL_ULTRA = 3,   // MC's 2 rays, all nearby blockers (up to 128)
+    SHADOW_QUAL_ULTRA = 3,   // MC's 2 rays, all nearby blockers (up to 208)
 } ShadowQuality;
 
 typedef struct {

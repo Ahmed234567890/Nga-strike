@@ -204,5 +204,8 @@ void Net_NoteLocalPickup(NetState* n, int idx);
 void Net_SendKill(NetState* n, int killerId, int kind, bool head);
 
 void Net_DrawBodies(const NetState* n, float time, bool lit);
+// Pose-fitted shadow blockers for one remote player (two legs, torso, head),
+// in world space from p->pos (feet) and p->yaw. Returns boxes written.
+int Net_GatherPlayerShadowBoxes(const NetPeer* p, Box* out, int max);
 
 #endif

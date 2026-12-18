@@ -1640,9 +1640,22 @@ static void SortBlockersNear(ShadowBlocker* b, int n, Vector3 p) {
     }
 }
 
+// Moving actors can contribute up to 96 pose-fitted boxes: local body 4,
+// 6 enemies x 4, 3 remote players x 4 and 8 ragdolls x 7.
+#define SHADOW_ACTOR_BLOCKERS 96
+
+static void AppendShadowBoxes(ShadowBlocker* out, int* outCount,
+                              const Box* boxes, int count, int flags) {
+    for (int i = 0; i < count && *outCount < SHADOW_MAX_BLOCKERS; i++) {
+        out[*outCount].box = boxes[i];
+        out[*outCount].flags = flags;
+        (*outCount)++;
+    }
+}
+
 static void GatherShadowBlockers(Game* g, ShadowBlocker* out, int* outCount) {
     int n = 0;
-    int staticCap = SHADOW_MAX_BLOCKERS - 24; // leave room for moving actors
+    int staticCap = SHADOW_MAX_BLOCKERS - SHADOW_ACTOR_BLOCKERS;
     if (staticCap < 0) staticCap = 0;
     Box boxes[SHADOW_MAX_BLOCKERS];
     float radius = (g->world.limit > 80.0f) ? 96.0f : 80.0f;
@@ -1654,18 +1667,13 @@ static void GatherShadowBlockers(Game* g, ShadowBlocker* out, int* outCount) {
         n++;
     }
 
-    // Local body: first-person players still cast a sun/lamp shadow. The
-    // camera is inside this AABB, so rays that start inside it are ignored by
-    // the slab test (t0 <= 0) and only the surrounding ground is shadowed.
+    // Local body: split into head/torso/legs so lamps behind the camera cast a
+    // human silhouette instead of one 1.9 m column covering the whole pool.
     if (g->player.health > 0.0f) {
-        ShadowBlocker sb;
-        sb.box.center = (Vector3){ g->player.position.x,
-                                   g->player.position.y + 0.95f,
-                                   g->player.position.z };
-        sb.box.halfExtents = (Vector3){ 0.36f, 0.95f, 0.36f };
-        sb.box.color = (Color){ 0, 0, 0, 255 };
-        sb.flags = SHADOW_BLOCKER_SUN | SHADOW_BLOCKER_LAMP;
-        out[n++] = sb;
+        Box parts[4];
+        int pn = Player_GatherShadowBoxes(&g->player, g->yaw, parts, 4);
+        AppendShadowBoxes(out, &n, parts, pn,
+                          SHADOW_BLOCKER_SUN | SHADOW_BLOCKER_LAMP);
     }
 
     for (int i = 0; i < MAX_BARRELS && n < SHADOW_MAX_BLOCKERS; i++) {
@@ -1682,27 +1690,20 @@ static void GatherShadowBlockers(Game* g, ShadowBlocker* out, int* outCount) {
     }
 
     for (int i = 0; i < MAX_ENEMIES && n < SHADOW_MAX_BLOCKERS; i++) {
-        const Enemy* e = &g->enemies[i];
-        if (!e->alive) continue;
-        ShadowBlocker sb;
-        sb.box.center = (Vector3){ e->position.x, e->position.y + 0.05f, e->position.z };
-        sb.box.halfExtents = (Vector3){ 0.50f, 0.95f, 0.50f };
-        sb.box.color = (Color){ 0, 0, 0, 255 };
-        sb.flags = SHADOW_BLOCKER_SUN | SHADOW_BLOCKER_LAMP;
-        out[n++] = sb;
+        Box parts[4];
+        int en = Enemy_GatherShadowBoxes(&g->enemies[i], parts, 4);
+        AppendShadowBoxes(out, &n, parts, en,
+                          SHADOW_BLOCKER_SUN | SHADOW_BLOCKER_LAMP);
     }
 
     if (g->net.active) {
         for (int i = 0; i < NET_MAX_PLAYERS && n < SHADOW_MAX_BLOCKERS; i++) {
             const NetPeer* p = &g->net.peers[i];
             if (!p->used || p->id == g->net.myId) continue;
-            if (!(p->flags & NETF_ALIVE)) continue;
-            ShadowBlocker sb;
-            sb.box.center = (Vector3){ p->pos.x, p->pos.y + 0.95f, p->pos.z };
-            sb.box.halfExtents = (Vector3){ 0.42f, 0.95f, 0.42f };
-            sb.box.color = (Color){ 0, 0, 0, 255 };
-            sb.flags = SHADOW_BLOCKER_SUN | SHADOW_BLOCKER_LAMP;
-            out[n++] = sb;
+            Box parts[4];
+            int rn = Net_GatherPlayerShadowBoxes(p, parts, 4);
+            AppendShadowBoxes(out, &n, parts, rn,
+                              SHADOW_BLOCKER_SUN | SHADOW_BLOCKER_LAMP);
         }
     }
 
@@ -1711,12 +1712,10 @@ static void GatherShadowBlockers(Game* g, ShadowBlocker* out, int* outCount) {
             Vector3 pelvis;
             if (!Ragdoll_DebugPelvis(g->ragdolls, i, &pelvis)) continue;
             if (Vector3DistanceSqr(pelvis, g->camera.position) > 96.0f*96.0f) continue;
-            ShadowBlocker sb;
-            sb.box.center = pelvis;
-            sb.box.halfExtents = (Vector3){ 0.55f, 0.40f, 0.80f };
-            sb.box.color = (Color){ 0, 0, 0, 255 };
-            sb.flags = SHADOW_BLOCKER_SUN | SHADOW_BLOCKER_LAMP;
-            out[n++] = sb;
+            Box parts[7];
+            int rn = Ragdoll_GatherShadowBoxes(g->ragdolls, i, parts, 7);
+            AppendShadowBoxes(out, &n, parts, rn,
+                              SHADOW_BLOCKER_SUN | SHADOW_BLOCKER_LAMP);
         }
     }
 

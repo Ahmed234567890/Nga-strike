@@ -50,6 +50,9 @@ static void TestNullSafety(void) {
 
     Vector3 p = { 0, 0, 0 };
     CHECK(!Ragdoll_DebugPelvis(NULL, 0, &p), "debug pelvis(NULL) must fail");
+    Box boxes[8];
+    CHECK(Ragdoll_GatherShadowBoxes(NULL, 0, boxes, 8) == 0,
+          "shadow boxes(NULL) must return 0");
 
     Ray miss = { { 0, 0, 0 }, { 0, 1, 0 } };
     CHECK(Ragdoll_Raycast(NULL, miss, 10.0f, NULL, NULL, NULL, NULL) < 0.0f,
@@ -128,6 +131,23 @@ static void TestPhysics(void) {
     CHECK(fabsf(pelvis.x) < 20.0f && fabsf(pelvis.z) < 20.0f,
           "ragdoll escaped the test map: %.2f %.2f", pelvis.x, pelvis.z);
 
+    // Pose-fitted shadow boxes: 7 body segments around the settled corpse.
+    Box shadow[8];
+    int shadowCount = Ragdoll_GatherShadowBoxes(rw, s0, shadow, 8);
+    CHECK(shadowCount == 7, "ragdoll silhouette should have 7 boxes, got %d",
+          shadowCount);
+    for (int i = 0; i < shadowCount; i++) {
+        CHECK(Finite(shadow[i].center) &&
+              shadow[i].halfExtents.x > 0.0f &&
+              shadow[i].halfExtents.y > 0.0f &&
+              shadow[i].halfExtents.z > 0.0f,
+              "ragdoll shadow box %d invalid", i);
+        CHECK(Vector3Distance(shadow[i].center, pelvis) < 3.0f,
+              "ragdoll shadow box %d far from pelvis", i);
+    }
+    CHECK(Ragdoll_GatherShadowBoxes(rw, s0, shadow, 3) == 3,
+          "ragdoll silhouette ignored max count");
+
     // Slots are bounded: a third spawn must recycle, not overflow.
     int s1 = Ragdoll_Spawn(rw, (Vector3){ -2.0f, 0.0f, 1.0f }, 1.2f,
                            (Vector3){ -2.0f, 1.0f, 1.0f },
@@ -160,6 +180,8 @@ static void TestPhysics(void) {
 
     Ragdoll_Clear(rw);
     CHECK(Ragdoll_ActiveCount(rw) == 0, "clear must remove all ragdolls");
+    CHECK(Ragdoll_GatherShadowBoxes(rw, s0, shadow, 8) == 0,
+          "cleared slot still emitted shadow boxes");
 
     Ragdoll_Destroy(rw);
 }

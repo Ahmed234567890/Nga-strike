@@ -110,7 +110,7 @@ static const char* kLitFS =
 "  // the old push/pop stack entirely. Internal children are contiguous:\n"
 "  // the left child is ni+1 and the right index lives in mx.w.\n"
 "  int ni = 0;\n"
-"  for (int iter = 0; iter < 256; iter++) {\n"
+"  for (int iter = 0; iter < 512; iter++) {\n"
 "    vec4 mn = texelFetch(blockerTex, ivec2(0, ni), 0);\n"
 "    vec4 mx = texelFetch(blockerTex, ivec2(1, ni), 0);\n"
 "    vec3 a = (mn.xyz - ro)*inv;\n"
@@ -156,7 +156,7 @@ static const char* kLitFS =
 "  bool hit1 = false;\n"
 "  bool hit2 = false;\n"
 "  int ni = 0;\n"
-"  for (int iter = 0; iter < 256; iter++) {\n"
+"  for (int iter = 0; iter < 512; iter++) {\n"
 "    vec4 mn = texelFetch(blockerTex, ivec2(0, ni), 0);\n"
 "    vec4 mx = texelFetch(blockerTex, ivec2(1, ni), 0);\n"
 "    vec3 a = (mn.xyz - ro)*inv1;\n"
@@ -343,7 +343,7 @@ static int GetArrayLoc(unsigned int prog, const char* name) {
 // ---------------------------------------------------------------------------
 // CPU BVH build
 // ---------------------------------------------------------------------------
-// Nga-Strike has at most 128 blockers, so a simple median-split BVH is built
+// Nga-Strike has at most 208 blockers, so a simple median-split BVH is built
 // from scratch each frame (a few microseconds). The shader traverses the same
 // tree for every ray; cluster bounds reject most boxes before the slab test.
 
@@ -412,7 +412,7 @@ static float BlockerCenterAxis(const ShadowBlocker* b, int index, int axis) {
 }
 
 static void SortBlockerIds(const ShadowBlocker* b, int* ids, int n, int axis) {
-    // Insertion sort: n <= 128 and the boxes are already spatially coherent.
+    // Insertion sort: n <= 208 and the boxes are already spatially coherent.
     for (int i = 1; i < n; i++) {
         int key = ids[i];
         float kc = BlockerCenterAxis(b, key, axis);
@@ -807,7 +807,7 @@ void Shadow_ApplyLit(ShadowMap* s, Vector3 camPos, const PointLight* lights, int
         rlSetUniform(s->locLampShadowOn, &lampShadowOn, RL_SHADER_UNIFORM_FLOAT, 1);
     int quality = s->enabled ? s->quality : 0;
     if (s->locQuality >= 0) rlSetUniform(s->locQuality, &quality, RL_SHADER_UNIFORM_INT, 1);
-    // The caller already applied the quality cap (nearest 16/64/128). The BVH
+    // The caller already applied the quality cap (nearest 16/64/208). The BVH
     // therefore contains exactly the leaves the old linear loop would test.
     int bvhNodes = s->enabled ? s->bvhNodes : 0;
     if (s->locBvhNodes >= 0) rlSetUniform(s->locBvhNodes, &bvhNodes, RL_SHADER_UNIFORM_INT, 1);

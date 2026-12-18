@@ -32,4 +32,9 @@ bool Player_TakeDamage(Player* p, float dmg);
 void Player_DrawLegs(const Player* p, float yaw, float bobTime, float speed,
                      bool grounded, float adsBlend);
 
+// Pose-fitted shadow blockers for the local body: two legs, torso and head
+// as world-space AABBs (yaw-rotated around p->position, which is the feet).
+// Returns the number of boxes written (up to 4 and max).
+int Player_GatherShadowBoxes(const Player* p, float yaw, Box* out, int max);
+
 #endif

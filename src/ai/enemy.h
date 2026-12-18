@@ -48,4 +48,9 @@ BoundingBox Enemy_BodyBox(const Enemy* e);
 BoundingBox Enemy_HeadBox(const Enemy* e);
 BoundingBox Enemy_LegBox(const Enemy* e);
 
+// Pose-fitted shadow blockers: both legs, torso and head+helmet as world-space
+// AABBs, rotated by e->facing and lowered by the same cover/aim crouch as the
+// drawn model. Returns the number of boxes written (up to 4 and max).
+int Enemy_GatherShadowBoxes(const Enemy* e, Box* out, int max);
+
 #endif

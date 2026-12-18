@@ -25,6 +25,43 @@ BoundingBox Enemy_LegBox(const Enemy* e) {
     return (BoundingBox){ Vector3Subtract(c, h), Vector3Add(c, h) };
 }
 
+static Box EnemyYawBox(Vector3 origin, float yaw, float lx, float ly, float lz,
+                       float hx, float hy, float hz) {
+    float c = cosf(yaw), s = sinf(yaw);
+    float ac = fabsf(c), as = fabsf(s);
+    Box b;
+    b.center.x = origin.x + lx*c + lz*s;
+    b.center.y = origin.y + ly;
+    b.center.z = origin.z - lx*s + lz*c;
+    b.halfExtents.x = ac*hx + as*hz;
+    b.halfExtents.y = hy;
+    b.halfExtents.z = as*hx + ac*hz;
+    b.color = (Color){ 0, 0, 0, 255 };
+    return b;
+}
+
+// Human silhouette instead of one 1.0 x 1.9 m column: separate legs, torso and
+// head boxes follow facing, the cover crouch and the walk/melee leg pose.
+int Enemy_GatherShadowBoxes(const Enemy* e, Box* out, int max) {
+    if (!e || !out || max <= 0 || !e->alive) return 0;
+    bool aiming = e->aimTimer > 0.3f || e->burstLeft > 0;
+    float crouch = (e->state == E_COVER) ? 0.18f
+                 : ((e->role == ROLE_MARKSMAN && aiming) ? 0.10f : 0.0f);
+    float legSwing = sinf(e->walkPhase) * 0.17f;
+    if (e->windupTimer > 0.0f) legSwing *= 0.3f;
+    Vector3 origin = { e->position.x, e->position.y - crouch, e->position.z };
+    int n = 0;
+    if (n < max) out[n++] = EnemyYawBox(origin, e->facing, -0.14f, -0.59f,
+                                        legSwing + 0.02f, 0.11f, 0.33f, 0.20f);
+    if (n < max) out[n++] = EnemyYawBox(origin, e->facing,  0.14f, -0.59f,
+                                        -legSwing + 0.02f, 0.11f, 0.33f, 0.20f);
+    if (n < max) out[n++] = EnemyYawBox(origin, e->facing,  0.00f, 0.135f,
+                                        0.0f, 0.275f, 0.395f, 0.175f);
+    if (n < max) out[n++] = EnemyYawBox(origin, e->facing,  0.00f, 0.73f,
+                                        0.0f, 0.19f, 0.24f, 0.17f);
+    return n;
+}
+
 HitZone Enemy_ClassifyHit(const Enemy* e, Vector3 hitPos, bool headRayHit, float headDist, float bodyDist) {
     float feetY = e->position.y - 0.9f;
     float h = hitPos.y - feetY;
