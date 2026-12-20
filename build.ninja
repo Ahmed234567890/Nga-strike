@@ -1,4 +1,4 @@
-cflags = -Wall -Wextra -g -O2 -std=c99 -Isrc
+cflags = -Wall -Wextra -g -O2 -std=c99 -Isrc -MMD -MF $out.d
 ldlibs = -lraylib -lm -lminiupnpc
 
 # Optional MuJoCo build (ragdolls + live character physics). MuJoCo is fetched
@@ -14,18 +14,26 @@ mjrpath_test = -Wl,-rpath,'$$ORIGIN/../${mjlibdir}'
 
 rule cc
     command = cc $cflags $in -o $out $ldlibs
+    depfile = $out.d
+    deps = gcc
     description = CC $out
 
 rule cc_debug
-    command = cc -Wall -Wextra -g -O0 -std=c99 -Isrc -DDEBUG $in -o $out $ldlibs
+    command = cc -Wall -Wextra -g -O0 -std=c99 -Isrc -DDEBUG -MMD -MF $out.d $in -o $out $ldlibs
+    depfile = $out.d
+    deps = gcc
     description = CC-debug $out
 
 rule cc_mj
     command = cc $cflags $mjinc $mjdefs $in -o $out $ldlibs $mjlink $mjrpath
+    depfile = $out.d
+    deps = gcc
     description = CC-mj $out
 
 rule cc_mj_test
     command = cc $cflags $mjinc $mjdefs $in -o $out $ldlibs $mjlink $mjrpath_test
+    depfile = $out.d
+    deps = gcc
     description = CC-mj $out
 
 rule clean

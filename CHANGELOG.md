@@ -93,8 +93,35 @@ Documentation rules live in [`AGENTS.md`](AGENTS.md).
   00:00 were inspected: morning long shadows, bright noon, pink dusk and a
   dark blue moonlit night with dimmed clouds.
 
-### Path-sampled contact ambient occlusion
+### GPU-rasterised sun shadow map
 
+- **The sun now casts a real rasterised shadow.** Every frame the blocker AABBs
+  (world boxes, barrels, crates, enemies, remote players, ragdolls and the local
+  body) are drawn from an orthographic light camera into a 2048x2048 depth
+  texture; the lit shader projects each fragment into light space and runs a
+  3x3 PCF filter. Lamp shadows and the contact-AO ray keep using the
+  ray-traced BVH, so point lights are unchanged.
+- **Why:** the request was to make the laptop GPU draw the shadows. The pass is
+  pure rasterisation (a few hundred cubes) and replaces the sun's per-pixel BVH
+  walk with nine texture taps. It also decouples sun quality from the ray cap:
+  LOW now gets complete sun shadows instead of only the nearest 16 blockers.
+- **Two state bugs found while validating offscreen captures (both fixed):**
+  - The depth pass left depth testing on and colour blending off. The 2D HUD
+    then rendered as depth-tested solid blocks instead of alpha-blended text.
+  - The depth program's uniform-location array was zero-initialised. rlgl
+    uploads the projection, view and model matrices whenever their locations
+    are not -1, so all three targeted uniform 0 and overwrote the depth MVP
+    with the identity model matrix: nothing was rasterised. Unused locations
+    are now -1, matching the existing `FillLocs` rule.
+- **Build:** ninja compile rules now emit `-MMD` depfiles (`deps = gcc`), so
+  header edits trigger rebuilds. Before this, a header-only change could leave
+  a stale binary in place (which is how the location-array bug nearly slipped
+  through).
+- **Verification:** offscreen FBO captures at 08:00, 14:00 and 18:00 show long
+  morning shadows, short noon shadows and dusk with the HUD intact; LOW quality
+  keeps the full shadow map (AO off). `ninja check` and `ninja check-mj` pass.
+
+### Path-sampled contact ambient occlusion
 - The lit fragment shader casts one short cosine-weighted hemisphere ray
   (`traceBoxes`, 2 m) against the same BVH and uses it to darken ambient light
   in corners, under ledges and around crate feet. It is gated to HIGH/ULTRA so
@@ -118,6 +145,17 @@ Documentation rules live in [`AGENTS.md`](AGENTS.md).
 - **Verification:** `test_projectiles` checks one shell spends exactly one
   ammo and spawns exactly eight spread pellets that all resolve. Viewmodel
   renders for slots 2 and 4 were inspected offscreen.
+
+### Session verification
+
+- `ninja`, `ninja nga_strike_debug`, `ninja nga_strike_mj`, `ninja check` and
+  `ninja check-mj` all pass on the final tree.
+- Two-instance LAN smoke test (`--host 7799 --no-upnp --no-ai` plus
+  `--join 127.0.0.1:7799`): the client connected as id 2 with a matching world
+  hash (`365ac7cc080d5da9`) and neither side logged a peer timeout.
+- Offscreen FBO captures (temporary harness, not committed) were used to check
+  the day/night palettes and the shotgun viewmodel on the real Intel GPU.
+- `nga.cfg` remains the user's local, uncommitted settings file.
 
 ## 2026-12-18
 

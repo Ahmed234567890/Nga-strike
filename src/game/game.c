@@ -2236,6 +2236,11 @@ void Game_Draw(Game* g) {
         ShadowBlocker blockers[SHADOW_MAX_BLOCKERS];
         int nb = 0;
         GatherShadowBlockers(g, blockers, &nb);
+        // The laptop GPU rasterises every nearby caster into the sun depth
+        // map. This is independent of the ray quality cap: LOW still gets a
+        // full (PCF-filtered) sun shadow, while the BVH below is only used by
+        // lamp rays and contact AO.
+        Shadow_RenderSunMap(&g->shadow, g->camera.position, blockers, nb);
         // Quality caps use the nearest-first order from the gather: the BVH
         // then contains exactly the boxes the old shader loop would test.
         int cap = g->shadow.quality == SHADOW_QUAL_LOW ? 16 :

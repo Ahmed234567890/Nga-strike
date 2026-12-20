@@ -39,6 +39,9 @@
 // A balanced binary BVH over 208 leaves needs at most 415 nodes; round up so
 // the texture height stays a power of two.
 #define SHADOW_MAX_BVH_NODES    512
+// GPU sun shadow map (depth texture). 2048^2 over a ~110 m ortho box gives
+// roughly 5 cm per texel; PCF hides the remaining stair-stepping.
+#define SHADOW_SUNMAP_SIZE     2048
 
 typedef enum {
     SHADOW_QUAL_OFF   = 0,
@@ -113,6 +116,18 @@ typedef struct {
     Vector3 sunColor; // colour * intensity, uploaded every frame
     Vector3 ambientSky;
     Vector3 ambientGround;
+
+    // GPU sun shadow map (depth texture rasterised from the blocker AABBs).
+    bool  sunAvailable;
+    unsigned int sunFbo;
+    unsigned int sunDepthTex;
+    unsigned int sunColorTex;
+    unsigned int sunDepthProg;
+    int   sunDepthLocs[16];  // only RL_SHADER_LOC_MATRIX_MVP is filled
+    Matrix sunVP;            // world -> light clip
+    int   locSunShadowTex;
+    int   locSunMatrix;
+    int   locSunShadowOn;
 } ShadowMap;
 
 void Shadow_Init(ShadowMap* s);
@@ -139,6 +154,13 @@ void Shadow_SetSun(ShadowMap* s, Vector3 sunDir, Vector3 sunColor,
 // packed into a BVH and read with texelFetch, so there is no uniform-array size
 // limit and each ray tests only the nodes it can actually reach.
 void Shadow_SetBlockers(ShadowMap* s, const ShadowBlocker* blockers, int count);
+
+// GPU sun shadow pass: rasterises this frame's blocker boxes into a depth map
+// from the sun's point of view. Call once per frame before the lit pass;
+// Shadow_ApplyLit then samples it with PCF instead of walking the BVH for the
+// sun. Lamp rays and the AO ray keep using the BVH.
+void Shadow_RenderSunMap(ShadowMap* s, Vector3 camPos,
+                         const ShadowBlocker* blockers, int count);
 
 // Bind the forward lighting program and upload sun, map lights and transient
 // lights. Call Shadow_Release after the lit group.

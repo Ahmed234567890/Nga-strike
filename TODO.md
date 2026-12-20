@@ -412,10 +412,16 @@
 - [x] Day/night cycle with sun arc, moon light, palette-driven sky/fog/ambient,
       stars and night-boosted lamps; settings for cycle, hour and day length
 - [x] Path-sampled contact AO ray in the lit shader (HIGH/ULTRA)
+- [x] GPU-rasterised 2048² sun shadow map with 3x3 PCF; lamp shadows and AO
+      stay ray-traced
 - [x] 8-pellet pump shotgun with its own viewmodel and HUD slot
 - [x] Momentum slide with camera dip and shadow silhouette crouch
 
 ## Open Items
+- [ ] **Sun shadow map is a single cascade** — one 2048² ortho map covers
+      ±55 m (±85 m on 256 m maps), so far geometry is coarse or leaves the map
+      and stays lit. Two cascades (near/far) would keep distant shadows sharp
+      without raising the texture size
 - [ ] **Props are not network-synchronised** — crate transforms/health live
       locally on each peer (cosmetic only, no authority impact). A host-owned
       prop snapshot or event stream would keep clients visually in sync

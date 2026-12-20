@@ -20,3 +20,7 @@ tests/.check_mj.ok
 tests/.settings_test.cfg
 # MuJoCo is fetched by tools/fetch_mujoco.sh, never committed.
 third_party/mujoco/
+
+# ninja depfile/deps database (deps = gcc)
+.ninja_deps
+*.d

@@ -79,6 +79,9 @@ static const char* kLitFS =
 "uniform float lampShadowOn;\n"
 "uniform int shadowQuality;\n"
 "uniform sampler2D blockerTex;\n"
+"uniform sampler2D sunShadowTex;\n"
+"uniform mat4 sunMatrix;\n"
+"uniform float sunShadowOn;\n"
 "uniform int bvhNodes;\n"
 "uniform float fogOn;\n"
 "uniform vec3 fogColor;\n"
@@ -189,6 +192,23 @@ static const char* kLitFS =
 "  return vec2(hit1 ? 0.0 : 1.0, hit2 ? 0.0 : 1.0);\n"
 "}\n"
 "float sunVisibility(vec3 hp, vec3 n, float camDist) {\n"
+"  if (sunShadowOn > 0.5) {\n"
+"    // GPU shadow map: project into light clip space and run 3x3 PCF.\n"
+"    vec4 lp = sunMatrix*vec4(hp + n*0.05, 1.0);\n"
+"    vec3 sc = lp.xyz/lp.w*0.5 + 0.5;\n"
+"    if (sc.x < 0.002 || sc.x > 0.998 || sc.y < 0.002 ||\n"
+"        sc.y > 0.998 || sc.z > 1.0) return 1.0;\n"
+"    vec2 texel = 1.0/vec2(textureSize(sunShadowTex, 0));\n"
+"    float sum = 0.0;\n"
+"    for (int y = -1; y <= 1; y++) {\n"
+"      for (int x = -1; x <= 1; x++) {\n"
+"        float d = texture(sunShadowTex,\n"
+"                          sc.xy + vec2(float(x), float(y))*texel).r;\n"
+"        sum += (sc.z - 0.0016 > d) ? 0.0 : 1.0;\n"
+"      }\n"
+"    }\n"
+"    return sum/9.0;\n"
+"  }\n"
 "  vec3 tax = sunTax;\n"
 "  vec3 tax2 = sunTax2;\n"
 "  vec3 ro = hp + n*0.06;\n"
@@ -305,6 +325,17 @@ static const char* kLitFS =
 "  col += dith*(1.0/255.0);\n"
 "  fragColor = vec4(clamp(col, 0.0, 1.0), vColor.a);\n"
 "}\n";
+
+// Depth-only program for the GPU sun shadow pass. The fragment shader has no
+// outputs; the rasterizer still writes depth into the attached depth texture.
+static const char* kDepthVS =
+"#version 330\n"
+"layout(location = 0) in vec3 vertexPosition;\n"
+"uniform mat4 mvp;\n"
+"void main() { gl_Position = mvp*vec4(vertexPosition, 1.0); }\n";
+static const char* kDepthFS =
+"#version 330\n"
+"void main() {}\n";
 
 // ---------------------------------------------------------------------------
 // Program helpers
@@ -665,6 +696,9 @@ void Shadow_Init(ShadowMap* s) {
     s->locSat = rlGetLocationUniform(s->litProg, "sat");
     s->locCon = rlGetLocationUniform(s->litProg, "contrast");
     s->locExposure = rlGetLocationUniform(s->litProg, "exposure");
+    s->locSunShadowTex = rlGetLocationUniform(s->litProg, "sunShadowTex");
+    s->locSunMatrix = rlGetLocationUniform(s->litProg, "sunMatrix");
+    s->locSunShadowOn = rlGetLocationUniform(s->litProg, "sunShadowOn");
 
     if (s->locSunDir < 0 || s->locBlockerTex < 0 ||
         s->locBvhNodes < 0 || s->locLightPos < 0) {
@@ -673,6 +707,41 @@ void Shadow_Init(ShadowMap* s) {
         s->enabled = false;
         return;
     }
+
+    // ---- GPU sun shadow map ----
+    // Depth texture + tiny colour attachment + depth-only program. The colour
+    // attachment keeps the FBO complete on every desktop GL driver; it is
+    // never sampled.
+    s->sunAvailable = false;
+    s->sunDepthTex = rlLoadTextureDepth(SHADOW_SUNMAP_SIZE, SHADOW_SUNMAP_SIZE, false);
+    s->sunColorTex = rlLoadTexture(NULL, SHADOW_SUNMAP_SIZE, SHADOW_SUNMAP_SIZE,
+                                  RL_PIXELFORMAT_UNCOMPRESSED_R8G8B8A8, 1);
+    s->sunFbo = rlLoadFramebuffer();
+    s->sunDepthProg = rlLoadShaderProgram(kDepthVS, kDepthFS);
+    if (s->sunDepthTex && s->sunColorTex && s->sunFbo && s->sunDepthProg) {
+        rlFramebufferAttach(s->sunFbo, s->sunColorTex,
+                            RL_ATTACHMENT_COLOR_CHANNEL0, RL_ATTACHMENT_TEXTURE2D, 0);
+        rlFramebufferAttach(s->sunFbo, s->sunDepthTex,
+                            RL_ATTACHMENT_DEPTH, RL_ATTACHMENT_TEXTURE2D, 0);
+        if (rlFramebufferComplete(s->sunFbo)) {
+            // CRITICAL: unused locations must be -1. rlDrawRenderBatch
+            // unguarded-uploads the projection/view/model matrices whenever
+            // their location is not -1; a zeroed array would point all of
+            // them at uniform 0 and overwrite the depth pass's MVP with the
+            // identity model matrix.
+            for (int i = 0; i < 16; i++) s->sunDepthLocs[i] = -1;
+            s->sunDepthLocs[RL_SHADER_LOC_MATRIX_MVP] =
+                rlGetLocationUniform(s->sunDepthProg, "mvp");
+            s->sunAvailable = s->sunDepthLocs[RL_SHADER_LOC_MATRIX_MVP] >= 0 &&
+                              s->locSunShadowTex >= 0 && s->locSunMatrix >= 0 &&
+                              s->locSunShadowOn >= 0;
+        }
+    }
+    if (!s->sunAvailable)
+        TraceLog(LOG_WARNING, "GPU sun shadow map unavailable; sun stays ray-traced");
+    else
+        TraceLog(LOG_INFO, "GPU sun shadow map ready: %dx%d", SHADOW_SUNMAP_SIZE,
+                 SHADOW_SUNMAP_SIZE);
 
     // 2 x N RGBA32F BVH texture. Two texels per node: bounds + child/flags.
     float zeros[SHADOW_MAX_BVH_NODES*2*4];
@@ -804,6 +873,60 @@ void Shadow_SetBlockers(ShadowMap* s, const ShadowBlocker* blockers, int count) 
     s->bvhNodes = nodes;
 }
 
+void Shadow_RenderSunMap(ShadowMap* s, Vector3 camPos,
+                         const ShadowBlocker* blockers, int count) {
+    if (!s || !s->sunAvailable || !blockers || count <= 0) return;
+    if (count > SHADOW_MAX_BLOCKERS) count = SHADOW_MAX_BLOCKERS;
+
+    // Build the light's orthographic view around the camera. The radius
+    // covers the near half of the map; distant geometry fades out of the map
+    // and stays lit rather than popping into a shadow.
+    float radius = (s->worldLimit > 80.0f) ? 85.0f : 55.0f;
+    Vector3 up = (fabsf(s->sunDir.y) > 0.98f) ? (Vector3){ 0, 0, 1 }
+                                             : (Vector3){ 0, 1, 0 };
+    Vector3 eye = Vector3Add(camPos, Vector3Scale(s->sunDir, 120.0f));
+    Matrix view = MatrixLookAt(eye, camPos, up);
+    Matrix proj = MatrixOrtho(-radius, radius, -radius, radius, 1.0f, 260.0f);
+    s->sunVP = MatrixMultiply(view, proj);
+
+    rlDrawRenderBatchActive();
+    unsigned int prevFbo = rlGetActiveFramebuffer();
+    Matrix oldView = rlGetMatrixModelview();
+    Matrix oldProj = rlGetMatrixProjection();
+
+    rlEnableFramebuffer(s->sunFbo);
+    rlViewport(0, 0, SHADOW_SUNMAP_SIZE, SHADOW_SUNMAP_SIZE);
+    rlClearColor(255, 255, 255, 255);
+    rlClearScreenBuffers();
+    rlEnableDepthTest();
+    rlEnableDepthMask();
+    rlDisableColorBlend();
+    rlDisableBackfaceCulling();
+    rlSetShader(s->sunDepthProg, s->sunDepthLocs);
+    rlSetMatrixModelview(view);
+    rlSetMatrixProjection(proj);
+    for (int i = 0; i < count; i++) {
+        const Box* b = &blockers[i].box;
+        if (b->halfExtents.x <= 0.0f || b->halfExtents.y <= 0.0f ||
+            b->halfExtents.z <= 0.0f) continue;
+        DrawCube(b->center, b->halfExtents.x * 2.0f, b->halfExtents.y * 2.0f,
+                 b->halfExtents.z * 2.0f, WHITE);
+    }
+    rlDrawRenderBatchActive();
+    rlDisableShader();
+    rlSetShader(rlGetShaderIdDefault(), rlGetShaderLocsDefault());
+    // Restore raylib's 2D defaults: the depth pass left depth testing on (which
+    // would test the next 2D/3D draws against a stale depth buffer) and
+    // blending off (which turns every alpha-blended glyph into a solid block).
+    rlEnableColorBlend();
+    rlDisableDepthTest();
+    rlEnableDepthMask();
+    rlSetMatrixModelview(oldView);
+    rlSetMatrixProjection(oldProj);
+    rlViewport(0, 0, GetScreenWidth(), GetScreenHeight());
+    rlEnableFramebuffer(prevFbo);
+}
+
 void Shadow_ApplyLit(ShadowMap* s, Vector3 camPos, const PointLight* lights, int lightCount) {
     if (!s->available) return;
     rlSetShader(s->litProg, s->litLocs); // flushes pending default draws
@@ -823,6 +946,14 @@ void Shadow_ApplyLit(ShadowMap* s, Vector3 camPos, const PointLight* lights, int
         rlSetUniform(s->locAmbSky, &s->ambientSky, RL_SHADER_UNIFORM_VEC3, 1);
     if (s->locAmbGnd >= 0)
         rlSetUniform(s->locAmbGnd, &s->ambientGround, RL_SHADER_UNIFORM_VEC3, 1);
+    // GPU sun shadow map (depth texture + light matrix). The ray path stays in
+    // the shader as the fallback when the map is unavailable.
+    float sunShadowOn = (s->enabled && s->sunAvailable) ? 1.0f : 0.0f;
+    if (s->locSunShadowOn >= 0)
+        rlSetUniform(s->locSunShadowOn, &sunShadowOn, RL_SHADER_UNIFORM_FLOAT, 1);
+    if (s->locSunMatrix >= 0) rlSetUniformMatrix(s->locSunMatrix, s->sunVP);
+    if (s->locSunShadowTex >= 0 && s->sunDepthTex)
+        rlSetUniformSampler(s->locSunShadowTex, s->sunDepthTex);
     float shadowOn = (s->enabled) ? 1.0f : 0.0f;
     if (s->locShadowOn >= 0) rlSetUniform(s->locShadowOn, &shadowOn, RL_SHADER_UNIFORM_FLOAT, 1);
     float lampShadowOn = (s->enabled && s->lampShadows) ? 1.0f : 0.0f;
@@ -880,6 +1011,17 @@ void Shadow_Release(ShadowMap* s) {
 void Shadow_Unload(ShadowMap* s) {
     if (s->litProg) { rlUnloadShaderProgram(s->litProg); s->litProg = 0; }
     if (s->blockerTex) { rlUnloadTexture(s->blockerTex); s->blockerTex = 0; }
+    if (s->sunDepthProg) { rlUnloadShaderProgram(s->sunDepthProg); s->sunDepthProg = 0; }
+    if (s->sunFbo) {
+        // rlUnloadFramebuffer deletes the depth attachment; the colour
+        // attachment is ours to release.
+        if (s->sunColorTex) rlUnloadTexture(s->sunColorTex);
+        rlUnloadFramebuffer(s->sunFbo);
+        s->sunFbo = 0;
+        s->sunColorTex = 0;
+        s->sunDepthTex = 0;
+    }
+    s->sunAvailable = false;
     s->available = false;
     s->enabled = false;
 }
