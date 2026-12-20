@@ -2185,20 +2185,27 @@ static const unsigned char kSkyCols[7][3] = {
     {  72, 112, 208 }, // zenith
 };
 
-static Color SkyColorAt(int ring, float az, float ele, Vector3 sunDir) {
-    Color c = { kSkyCols[ring][0], kSkyCols[ring][1], kSkyCols[ring][2], 255 };
+static Color SkyColorAt(int ring, float az, float ele, Vector3 sunDir,
+                        Color horizon, Color zenith, float sunGlow) {
+    // The historical gradient supplies the shape; the day/night palette
+    // supplies the colour, so noon matches the old sky and dawn/dusk/night
+    // reuse the same curve.
+    float t = ClampF((kSkyEle[ring] + 5.0f) / 67.0f, 0.0f, 1.0f);
+    Color palette = ColorLerp(horizon, zenith, powf(t, 0.85f));
+    Color base = { kSkyCols[ring][0], kSkyCols[ring][1], kSkyCols[ring][2], 255 };
+    Color c = ColorLerp(base, palette, 0.72f);
     Vector3 d = { cosf(ele)*cosf(az), sinf(ele), cosf(ele)*sinf(az) };
     float sd = Vector3DotProduct(d, sunDir);
     if (sd < 0.0f) sd = 0.0f;
     // Tight halo + a faint broad wash. The billboard below supplies the
     // bright core, so the dome only needs to warm the surrounding sky.
-    float glow = powf(sd, 24.0f)*0.55f + powf(sd, 6.0f)*0.055f;
-    float horizon = expf(-fabsf(ele)*6.0f);
-    float t = glow + horizon*0.06f*sd;
-    if (t > 1.0f) t = 1.0f;
-    c.r = (unsigned char)((float)c.r + (255.0f - (float)c.r)*t);
-    c.g = (unsigned char)((float)c.g + (232.0f - (float)c.g)*t);
-    c.b = (unsigned char)((float)c.b + (200.0f - (float)c.b)*t);
+    float glow = (powf(sd, 24.0f)*0.55f + powf(sd, 6.0f)*0.055f) * sunGlow;
+    float horizonGlow = expf(-fabsf(ele)*6.0f);
+    float g = glow + horizonGlow*0.06f*sd;
+    if (g > 1.0f) g = 1.0f;
+    c.r = (unsigned char)((float)c.r + (255.0f - (float)c.r)*g);
+    c.g = (unsigned char)((float)c.g + (232.0f - (float)c.g)*g);
+    c.b = (unsigned char)((float)c.b + (200.0f - (float)c.b)*g);
     return c;
 }
 
@@ -2256,7 +2263,8 @@ static void DrawSunGlow(Vector3 center, Vector3 dir, float size, Color tint) {
     rlSetTexture(0);
 }
 
-static void DrawSkyDome(Vector3 camPos, Vector3 sunDir) {
+static void DrawSkyDome(Vector3 camPos, Vector3 sunDir, Color horizon,
+                        Color zenith, float sunGlow) {
     const int SEG = 40;
     const float R = 350.0f;
     rlBegin(RL_TRIANGLES);
@@ -2271,10 +2279,10 @@ static void DrawSkyDome(Vector3 camPos, Vector3 sunDir) {
             float x01 = camPos.x + r0 * cosf(a1), z01 = camPos.z + r0 * sinf(a1);
             float x10 = camPos.x + r1 * cosf(a0), z10 = camPos.z + r1 * sinf(a0);
             float x11 = camPos.x + r1 * cosf(a1), z11 = camPos.z + r1 * sinf(a1);
-            Color c00 = SkyColorAt(r, a0, e0, sunDir);
-            Color c01 = SkyColorAt(r, a1, e0, sunDir);
-            Color c10 = SkyColorAt(r + 1, a0, e1, sunDir);
-            Color c11 = SkyColorAt(r + 1, a1, e1, sunDir);
+            Color c00 = SkyColorAt(r, a0, e0, sunDir, horizon, zenith, sunGlow);
+            Color c01 = SkyColorAt(r, a1, e0, sunDir, horizon, zenith, sunGlow);
+            Color c10 = SkyColorAt(r + 1, a0, e1, sunDir, horizon, zenith, sunGlow);
+            Color c11 = SkyColorAt(r + 1, a1, e1, sunDir, horizon, zenith, sunGlow);
             rlColor4ub(c00.r, c00.g, c00.b, 255); rlVertex3f(x00, y0, z00);
             rlColor4ub(c01.r, c01.g, c01.b, 255); rlVertex3f(x01, y0, z01);
             rlColor4ub(c10.r, c10.g, c10.b, 255); rlVertex3f(x10, y1, z10);
@@ -2284,14 +2292,14 @@ static void DrawSkyDome(Vector3 camPos, Vector3 sunDir) {
         }
     }
     // zenith cap
-    Color cz = SkyColorAt(6, 0.0f, PI*0.5f, sunDir);
+    Color cz = SkyColorAt(6, 0.0f, PI*0.5f, sunDir, horizon, zenith, sunGlow);
     for (int s = 0; s < SEG; s++) {
         float a0 = (float)s / (float)SEG * 2.0f * PI;
         float a1 = (float)(s + 1) / (float)SEG * 2.0f * PI;
         float e1 = kSkyEle[5] * DEG2RAD;
         float r1 = R * cosf(e1), y1 = R * sinf(e1);
-        Color c0 = SkyColorAt(5, a0, e1, sunDir);
-        Color c1 = SkyColorAt(5, a1, e1, sunDir);
+        Color c0 = SkyColorAt(5, a0, e1, sunDir, horizon, zenith, sunGlow);
+        Color c1 = SkyColorAt(5, a1, e1, sunDir, horizon, zenith, sunGlow);
         rlColor4ub(cz.r, cz.g, cz.b, 255);
         rlVertex3f(camPos.x, R, camPos.z);
         rlColor4ub(c0.r, c0.g, c0.b, 255);
@@ -2302,6 +2310,29 @@ static void DrawSkyDome(Vector3 camPos, Vector3 sunDir) {
     rlEnd();
 }
 
+// Deterministic star field on the upper dome. Only drawn at night. Stars sit
+// at 330 m, inside the 350 m opaque dome, so the points depth-test in front of
+// it instead of being hidden.
+static void DrawStars(Vector3 camPos, float alpha) {
+    if (alpha <= 0.01f) return;
+    unsigned rng = 0x9e3779b9u;
+    for (int i = 0; i < 150; i++) {
+        rng = rng * 1664525u + 1013904223u;
+        float u = (float)(rng >> 8) / 16777216.0f;
+        rng = rng * 1664525u + 1013904223u;
+        float v = (float)(rng >> 8) / 16777216.0f;
+        float ele = (0.06f + 0.90f * v) * PI * 0.5f;
+        float az = u * 2.0f * PI;
+        Vector3 p = { camPos.x + cosf(ele) * cosf(az) * 330.0f,
+                      sinf(ele) * 330.0f,
+                      camPos.z + cosf(ele) * sinf(az) * 330.0f };
+        unsigned char a = (unsigned char)(alpha * (110.0f + 145.0f * v));
+        Color sc = { 232, 238, 255, a };
+        if (v > 0.86f) DrawSphereEx(p, 0.8f, 4, 3, sc);
+        else DrawPoint3D(p, sc);
+    }
+}
+
 // Sun disc and layered additive halo, placed along the same direction the lit
 // shader uses. This keeps the visible sun aligned with sun shadows on every map
 // size (the old fixed L*1.75 position drifted on the 256 m map).
@@ -2309,7 +2340,8 @@ static void DrawSkyDome(Vector3 camPos, Vector3 sunDir) {
 // Drawn after the opaque sky backdrop so the additive halo blends against the
 // dome, exactly as the original sky pass did. Depth testing against the world
 // (and the dome/clouds) is unchanged, so closer geometry still occludes it.
-void World_DrawSun(Vector3 camPos, Vector3 sunDir) {
+void World_DrawSun(Vector3 camPos, Vector3 sunDir, Color tint, float intensity) {
+    if (intensity <= 0.02f) return;
     Vector3 sunPos = Vector3Add(camPos, Vector3Scale(sunDir, 300.0f));
     // Soft bloom first (depth-mask off so the quads layer), then the opaque
     // disc. The halo is drawn before the disc so the bright core sits on top
@@ -2317,18 +2349,30 @@ void World_DrawSun(Vector3 camPos, Vector3 sunDir) {
     rlDrawRenderBatchActive();
     rlDisableDepthMask();
     BeginBlendMode(BLEND_ADDITIVE);
-    DrawSunGlow(sunPos, sunDir, 64.0f, (Color){ 255, 205, 140, 44 });
-    DrawSunGlow(sunPos, sunDir, 30.0f, (Color){ 255, 226, 172, 120 });
+    Color glow1 = { tint.r, tint.g, tint.b, (unsigned char)(44.0f * intensity) };
+    Color glow2 = { tint.r, tint.g, tint.b, (unsigned char)(120.0f * intensity) };
+    DrawSunGlow(sunPos, sunDir, 64.0f, glow1);
+    DrawSunGlow(sunPos, sunDir, 30.0f, glow2);
     EndBlendMode();
     rlEnableDepthMask();
-    DrawSphereEx(sunPos, 7.0f, 16, 12, (Color){ 255, 247, 220, 255 });
+    DrawSphereEx(sunPos, 4.0f + 3.0f * intensity, 16, 12, tint);
 }
 
-void World_DrawSky(float time, Vector3 camPos, float limit, Vector3 sunDir) {
-    DrawSkyDome(camPos, sunDir);
+static Color DimColor(Color c, float k) {
+    return (Color){ (unsigned char)((float)c.r * k),
+                    (unsigned char)((float)c.g * k),
+                    (unsigned char)((float)c.b * k), c.a };
+}
+
+void World_DrawSky(float time, Vector3 camPos, float limit, Vector3 sunDir,
+                   Color horizon, Color zenith, float starAlpha, float sunGlow) {
+    DrawSkyDome(camPos, sunDir, horizon, zenith, sunGlow);
+    DrawStars(camPos, starAlpha);
     float L = limit;
-    Color mcol = FogShade((Color){ 100, 116, 142, 255 }, 110.0f);
-    Color mhi = FogShade((Color){ 160, 175, 195, 255 }, 110.0f);
+    float skyLum = ((float)horizon.r + horizon.g + horizon.b) / (3.0f * 255.0f);
+    float dim = 0.22f + 0.78f * ClampF(skyLum * 1.35f, 0.0f, 1.0f);
+    Color mcol = DimColor(FogShade((Color){ 100, 116, 142, 255 }, 110.0f), dim);
+    Color mhi = DimColor(FogShade((Color){ 160, 175, 195, 255 }, 110.0f), dim);
     DrawCube((Vector3){ -L - 22, 6, -L - 10 }, 30, 14, 8, mcol);
     DrawCube((Vector3){ -L - 22, 9.5f, -L - 10 }, 30, 1.2f, 8.2f, mhi);
     DrawCube((Vector3){ L + 18, 5, -L - 18 }, 36, 12, 10, mcol);
@@ -2339,10 +2383,10 @@ void World_DrawSky(float time, Vector3 camPos, float limit, Vector3 sunDir) {
     // Opaque horizon band (replaces transparent haze cubes)
     float band = L + 20.0f;
     float bw = 2.0f * band + 50.0f;
-    DrawCube((Vector3){ 0, 2.2f, -band }, bw, 4.5f, 1.2f, (Color){ 195, 215, 232, 255 });
-    DrawCube((Vector3){ 0, 2.2f,  band }, bw, 4.5f, 1.2f, (Color){ 195, 215, 232, 255 });
-    DrawCube((Vector3){ -band, 2.2f, 0 }, 1.2f, 4.5f, bw, (Color){ 195, 215, 232, 255 });
-    DrawCube((Vector3){  band, 2.2f, 0 }, 1.2f, 4.5f, bw, (Color){ 195, 215, 232, 255 });
+    DrawCube((Vector3){ 0, 2.2f, -band }, bw, 4.5f, 1.2f, horizon);
+    DrawCube((Vector3){ 0, 2.2f,  band }, bw, 4.5f, 1.2f, horizon);
+    DrawCube((Vector3){ -band, 2.2f, 0 }, 1.2f, 4.5f, bw, horizon);
+    DrawCube((Vector3){  band, 2.2f, 0 }, 1.2f, 4.5f, bw, horizon);
 
     // Opaque clouds (fixes transparent sphere sorting)
     float span = 2.0f * (L + 25.0f);
@@ -2351,8 +2395,8 @@ void World_DrawSky(float time, Vector3 camPos, float limit, Vector3 sunDir) {
         float x = fmodf((float)i * 31.0f + time * sp * 2.2f, span) - span * 0.5f;
         float z = -L * 0.7f + (float)(i % 4) * (L * 0.45f);
         float y = 25.0f + (float)(i % 4) * 3.2f;
-        Color c = { 252, 253, 255, 255 };
-        Color sh = { 218, 226, 236, 255 };
+        Color c = DimColor((Color){ 252, 253, 255, 255 }, dim);
+        Color sh = DimColor((Color){ 218, 226, 236, 255 }, dim);
         DrawSphereEx((Vector3){ x, y - 0.55f, z }, 3.3f, 12, 8, sh);
         DrawSphereEx((Vector3){ x, y, z }, 3.2f, 12, 8, c);
         DrawSphereEx((Vector3){ x + 3.1f, y - 0.4f, z }, 2.3f, 10, 8, c);
@@ -2807,4 +2851,52 @@ void World_DrawGrid(const WorldMap* map) {
     if (slices < 24) slices = 24;
     if (slices > 180) slices = 180;
     DrawGrid(slices, 2.0f);
+}
+
+// Destructible crates are anchored to places the generator already validated
+// as walkable (barrel and pickup spots), offset by a seeded angle so every map
+// gets a different but reproducible arrangement. The MuJoCo model and the
+// gameplay prop list both call this, so they always agree.
+int World_GatherPropSpots(const WorldMap* map, Vector3* out, int max) {
+    if (!map || !out || max <= 0) return 0;
+    const float half = 0.52f;
+    Vector3 probe = { half, half, half };
+    Vector3 anchors[WORLD_MAX_BOXES];
+    int anchorCount = 0;
+    for (int i = 0; i < map->barrelCount && anchorCount < WORLD_MAX_BOXES; i++)
+        anchors[anchorCount++] = map->barrelSpots[i];
+    for (int i = 0; i < map->pickupCount && anchorCount < WORLD_MAX_BOXES; i++)
+        anchors[anchorCount++] = map->pickupSpots[i];
+    if (anchorCount == 0) {
+        anchors[anchorCount++] = (Vector3){ 0.0f, 0.0f, 0.0f };
+        anchors[anchorCount++] = (Vector3){ map->limit * 0.45f, 0.0f, 0.0f };
+        anchors[anchorCount++] = (Vector3){ 0.0f, 0.0f, -map->limit * 0.45f };
+    }
+
+    uint32_t rng = map->seed * 1664525u + 1013904223u;
+    int n = 0;
+    for (int i = 0; i < anchorCount && n < max; i++) {
+        for (int tries = 0; tries < 8; tries++) {
+            rng = rng * 1664525u + 1013904223u;
+            float a = (float)(rng >> 24) * (2.0f * PI / 256.0f);
+            float r = 2.2f + (float)((rng >> 8) & 15u) * 0.22f;
+            Vector3 c = { anchors[i].x + cosf(a) * r, half,
+                          anchors[i].z + sinf(a) * r };
+            if (fabsf(c.x) > map->limit - 2.0f ||
+                fabsf(c.z) > map->limit - 2.0f) continue;
+            if (World_MoveCollides(c, probe, map->boxes, map->boxCount)) continue;
+            bool clear = true;
+            for (int k = 0; k < n; k++) {
+                if (Vector3Distance(out[k], c) < 2.6f) { clear = false; break; }
+            }
+            if (!clear) continue;
+            for (int b = 0; b < map->barrelCount; b++) {
+                if (Vector3Distance(c, map->barrelSpots[b]) < 1.8f) { clear = false; break; }
+            }
+            if (!clear) continue;
+            out[n++] = c;
+            break;
+        }
+    }
+    return n;
 }

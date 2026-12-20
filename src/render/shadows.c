@@ -237,6 +237,16 @@ static const char* kLitFS =
 "  float baseAO = 1.0 - smoothstep(0.0, 1.9, vWorldPos.y);\n"
 "  amb *= 1.0 - 0.22*wallness*baseAO;\n"
 "  amb *= mix(0.70, 1.0, saturate(N.y*1.3 + 0.55));\n"
+"  // One short hemisphere ray adds contact occlusion (corners, crate feet,\n"
+"  // under ledges). Gated to HIGH/ULTRA so LOW stays one sun ray total.\n"
+"  if (shadowOn > 0.5 && shadowQuality >= 2) {\n"
+"    vec3 rnd = vec3(hash21(gl_FragCoord.xy + 3.1),\n"
+"                    hash21(gl_FragCoord.xy + 7.7),\n"
+"                    hash21(gl_FragCoord.xy + 11.3)) - 0.5;\n"
+"    vec3 aoDir = normalize(N + rnd*1.4);\n"
+"    float aoVis = traceBoxes(vWorldPos + N*0.04, aoDir, 2.0, 1);\n"
+"    amb *= mix(0.62, 1.0, aoVis);\n"
+"  }\n"
 "  vec3 col = albedo*(amb + sunColor*ndlSunD*sh);\n"
 "  vec3 V = normalize(camPos - vWorldPos);\n"
 "  float NoV = max(dot(N, V), 0.001);\n"
@@ -684,30 +694,17 @@ void Shadow_Init(ShadowMap* s) {
     // static uniforms (bound once; program must be active for upload)
     rlDrawRenderBatchActive();
     rlEnableShader(s->litProg);
-    Vector3 sun = s->sunDir;
     // Warm key light against a cool sky bounce. The sun/ambient ratio is what
     // gives the blocky world readable shadows: shadowed concrete keeps its
     // blue-grey bounce, sunlit faces clip toward warm white without washing
-    // the entire frame out.
-    Vector3 sunCol = { 1.16f, 1.03f, 0.84f };
-    Vector3 ambSky = { 0.36f, 0.43f, 0.55f };
-    Vector3 ambGnd = { 0.27f, 0.24f, 0.21f };
+    // the entire frame out. Day/night overrides these in ApplyLit.
+    s->sunColor = (Vector3){ 1.16f, 1.03f, 0.84f };
+    s->ambientSky = (Vector3){ 0.36f, 0.43f, 0.55f };
+    s->ambientGround = (Vector3){ 0.27f, 0.24f, 0.21f };
     Vector3 fogCol = s->fogColor;
     float fogStart = s->fogStart, fogRange = s->fogRange, fogMax = s->fogMax;
     float specK = 0.26f, rough = 0.42f;
     float sat = s->saturation, con = s->contrast, exposure = s->exposure;
-    if (s->locSunDir >= 0) rlSetUniform(s->locSunDir, &sun, RL_SHADER_UNIFORM_VEC3, 1);
-    // The shader used to rebuild this tangent frame for every fragment; it is
-    // constant for the whole frame, so upload it once here.
-    Vector3 sunTax = Vector3Normalize(Vector3Add(
-        Vector3CrossProduct(sun, (Vector3){ 0.0f, 1.0f, 0.0f }),
-        (Vector3){ 1e-4f, 0.0f, 0.0f }));
-    Vector3 sunTax2 = Vector3CrossProduct(sun, sunTax);
-    if (s->locSunTax >= 0) rlSetUniform(s->locSunTax, &sunTax, RL_SHADER_UNIFORM_VEC3, 1);
-    if (s->locSunTax2 >= 0) rlSetUniform(s->locSunTax2, &sunTax2, RL_SHADER_UNIFORM_VEC3, 1);
-    if (s->locSunColor >= 0) rlSetUniform(s->locSunColor, &sunCol, RL_SHADER_UNIFORM_VEC3, 1);
-    if (s->locAmbSky >= 0) rlSetUniform(s->locAmbSky, &ambSky, RL_SHADER_UNIFORM_VEC3, 1);
-    if (s->locAmbGnd >= 0) rlSetUniform(s->locAmbGnd, &ambGnd, RL_SHADER_UNIFORM_VEC3, 1);
     if (s->locFogColor >= 0) rlSetUniform(s->locFogColor, &fogCol, RL_SHADER_UNIFORM_VEC3, 1);
     if (s->locFogStart >= 0) rlSetUniform(s->locFogStart, &fogStart, RL_SHADER_UNIFORM_FLOAT, 1);
     if (s->locFogRange >= 0) rlSetUniform(s->locFogRange, &fogRange, RL_SHADER_UNIFORM_FLOAT, 1);
@@ -778,6 +775,17 @@ void Shadow_SetLampShadows(ShadowMap* s, bool on) {
     if (s) s->lampShadows = on;
 }
 
+void Shadow_SetSun(ShadowMap* s, Vector3 sunDir, Vector3 sunColor,
+                   Vector3 ambientSky, Vector3 ambientGround) {
+    if (!s) return;
+    float len = Vector3Length(sunDir);
+    s->sunDir = len > 1e-5f ? Vector3Scale(sunDir, 1.0f / len)
+                           : (Vector3){ 0.0f, 1.0f, 0.0f };
+    s->sunColor = sunColor;
+    s->ambientSky = ambientSky;
+    s->ambientGround = ambientGround;
+}
+
 void Shadow_SetBlockers(ShadowMap* s, const ShadowBlocker* blockers, int count) {
     if (!s || !s->blockerTex) return;
     if (count < 0) count = 0;
@@ -800,6 +808,21 @@ void Shadow_ApplyLit(ShadowMap* s, Vector3 camPos, const PointLight* lights, int
     if (!s->available) return;
     rlSetShader(s->litProg, s->litLocs); // flushes pending default draws
     rlEnableShader(s->litProg);
+    // Key light and its tangent basis change with the day/night clock.
+    Vector3 sun = s->sunDir;
+    if (s->locSunDir >= 0) rlSetUniform(s->locSunDir, &sun, RL_SHADER_UNIFORM_VEC3, 1);
+    Vector3 sunTax = Vector3Normalize(Vector3Add(
+        Vector3CrossProduct(sun, (Vector3){ 0.0f, 1.0f, 0.0f }),
+        (Vector3){ 1e-4f, 0.0f, 0.0f }));
+    Vector3 sunTax2 = Vector3CrossProduct(sun, sunTax);
+    if (s->locSunTax >= 0) rlSetUniform(s->locSunTax, &sunTax, RL_SHADER_UNIFORM_VEC3, 1);
+    if (s->locSunTax2 >= 0) rlSetUniform(s->locSunTax2, &sunTax2, RL_SHADER_UNIFORM_VEC3, 1);
+    if (s->locSunColor >= 0)
+        rlSetUniform(s->locSunColor, &s->sunColor, RL_SHADER_UNIFORM_VEC3, 1);
+    if (s->locAmbSky >= 0)
+        rlSetUniform(s->locAmbSky, &s->ambientSky, RL_SHADER_UNIFORM_VEC3, 1);
+    if (s->locAmbGnd >= 0)
+        rlSetUniform(s->locAmbGnd, &s->ambientGround, RL_SHADER_UNIFORM_VEC3, 1);
     float shadowOn = (s->enabled) ? 1.0f : 0.0f;
     if (s->locShadowOn >= 0) rlSetUniform(s->locShadowOn, &shadowOn, RL_SHADER_UNIFORM_FLOAT, 1);
     float lampShadowOn = (s->enabled && s->lampShadows) ? 1.0f : 0.0f;

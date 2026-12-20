@@ -50,6 +50,29 @@ int main(void) {
     CHECK(grounded, "grounded after settling");
     CHECK(fabsf(feet.x) < 0.05f && fabsf(feet.z) < 0.05f, "no lateral drift");
 
+    // Dynamic props: free rigid bodies that can be shoved, read back and
+    // parked. Tested on the empty map before walls are added.
+    int propN = Phys_PropCount(pw);
+    CHECK(propN > 0, "map produced dynamic props");
+    if (propN > 0) {
+        Vector3 pp = { 0 }, pv = { 0 };
+        Quaternion pr = { 0 };
+        CHECK(Phys_GetProp(pw, 0, &pp, &pr, &pv), "read prop pose");
+        step(pw, 60);
+        CHECK(Phys_GetProp(pw, 0, &pp, &pr, &pv), "read settled prop pose");
+        CHECK(pp.y > 0.30f && pp.y < 0.80f, "prop rests on the ground");
+        Vector3 p0 = pp;
+        Phys_ApplyPropImpulse(pw, 0, (Vector3){ 80, 25, 0 }, pp);
+        step(pw, 30);
+        CHECK(Phys_GetProp(pw, 0, &pp, &pr, &pv), "read pushed prop pose");
+        CHECK(Vector3Distance(p0, pp) > 0.15f, "impulse moved the prop");
+        Phys_ParkProp(pw, 0);
+        CHECK(!Phys_GetProp(pw, 0, &pp, &pr, &pv), "parked prop is inactive");
+        Phys_SetPropPose(pw, 0, p0, QuaternionIdentity());
+        CHECK(Phys_GetProp(pw, 0, &pp, &pr, &pv), "prop restored at a pose");
+        CHECK(Vector3Distance(p0, pp) < 0.05f, "restored pose matches");
+    }
+
     // Wall: the capsule must stop before the box instead of tunnelling.
     map.boxes[0] = (Box){
         .center = { 3.0f, 1.5f, 0.0f },
@@ -129,6 +152,11 @@ int main(void) {
     CHECK(Phys_RaycastPlayers(pw, (Ray){ { 0 }, { 0, 0, 1 } }, 10.0f,
                               NULL, NULL, NULL) < 0.0f,
           "stub raycast returns -1");
+    CHECK(Phys_PropCount(pw) == 0, "stub reports no props");
+    CHECK(!Phys_GetProp(pw, 0, NULL, NULL, NULL), "stub prop get returns false");
+    Phys_ApplyPropImpulse(pw, 0, (Vector3){ 1, 0, 0 }, (Vector3){ 0 });
+    Phys_ParkProp(pw, 0);
+    Phys_SetPropPose(pw, 0, (Vector3){ 0 }, (Quaternion){ 0 });
     Phys_Destroy(pw);
 #endif
 

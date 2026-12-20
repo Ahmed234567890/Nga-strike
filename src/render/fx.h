@@ -8,6 +8,7 @@ void FX_UnloadAssets(void);
 void FX_InitExplosions(Explosion* e, int ec);
 void FX_Init(Particle* p, int pc, Tracer* t, int tc, Decal* d, int dc);
 void FX_SpawnSpark(Particle* p, int pc, Vector3 pos, int n);
+void FX_SpawnWoodSplinters(Particle* p, int pc, Vector3 pos, int n);
 void FX_SpawnBlood(Particle* p, int pc, Vector3 pos, int n);
 void FX_SpawnHeadBlood(Particle* p, int pc, Vector3 pos, int n);
 void FX_SpawnSmoke(Particle* p, int pc, Vector3 pos, int n);

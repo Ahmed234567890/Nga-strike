@@ -4,6 +4,121 @@ Newest first. **Every meaningful change or event gets an entry here** — featur
 fixes, bugs found, tests, design decisions, regressions and process changes.
 Documentation rules live in [`AGENTS.md`](AGENTS.md).
 
+## 2026-12-20
+
+### AVX-512 VNNI bot scoring (runtime-dispatched)
+
+- **Bot target selection now runs as a vectorised integer dot product.**
+  `src/ai/ai_simd.c` scores eight unsigned features per candidate (distance
+  bucket, visibility, view cone, wound level, target motion, air state, two
+  reserved) against per-role signed weights. Three implementations produce
+  bit-identical results:
+  - **AVX-512 VNNI:** two `vpdpbusd` instructions score 16 targets at once
+    (`src/core/cpu.c` detects AVX-512F + VNNI at runtime).
+  - **AVX2:** `vpmaddubsw` + `vpmaddwd`, with each weight split into two halves
+    so the 16-bit pair sums can never saturate.
+  - **Scalar:** the reference path, also used when the CPU lacks AVX2 or
+    `NGA_FORCE_SCALAR=1` is set.
+- **Why:** the user asked for the best available instruction set to drive bot
+  AI. The kernels are compiled with per-function `target` attributes, so the
+  binary still runs on baseline x86-64 and only executes instructions the CPU
+  advertises (checked via `__builtin_cpu_supports`, which includes OS XSAVE
+  state).
+- **AI behavior:** the assault/rusher/marksman roles use different weights.
+  Visible, in-cone, close and wounded targets win over unseen ones; the old
+  "nearest with a flat unseen penalty" rule is replaced by the same preference
+  expressed as a dot product. Infighting target stubs participate unchanged.
+- **Verification:** new `tests/test_ai_simd` compares every available path
+  against scalar over counts 0..96 (including chunk tails), random weights,
+  extreme int8 weights, empty/NULL inputs and prints a throughput benchmark
+  (about 1.3-1.9x scalar on the i3-1115G4, where packing dominates tiny
+  batches). `NGA_FORCE_SCALAR=1` re-runs the suite through the fallback.
+  `ninja check` and `ninja check-mj` pass.
+
+### MuJoCo-driven destructible props
+
+- **Eight wooden crates are now dynamic rigid bodies in the MuJoCo build.**
+  `PhysWorld` gained a free-joint prop pool (`PHYS_MAX_PROPS`) with box geoms,
+  mass, friction and collision masks that interact with the world, the player
+  capsule, enemies and each other. New API: `Phys_PropCount`, `Phys_GetProp`,
+  `Phys_SetPropPose`, `Phys_ApplyPropImpulse` and `Phys_ParkProp`.
+- **Gameplay crate layer:** `Prop` entries in `Game` track health, flash,
+  respawn and the simulated transform. Bullets ray-test the crate's rotated
+  AABB, damage it, spawn wood splinters and push the body along the shot.
+  Explosions shove and splinter nearby crates. Crates respawn away from the
+  player after 22 s. The dependency-free build keeps the crates static but
+  still destructible.
+- **Hazard crates:** every third crate is red and detonates when destroyed:
+  a smaller blast that damages enemies/the player, chains barrels and can
+  chain other hazard crates. This is the "more explosions" part of the request
+  without adding a second explosion system.
+- **Placement:** `World_GatherPropSpots` derives deterministic, collision-free
+  anchors from the map's barrel/pickup spots and seed; the physics model and
+  the gameplay layer both call it, so they always agree.
+- **Rendering/shadowing:** crates draw in the lit pass with a rotated
+  transform, damage cracks, hazard stripes and a warning lamp; their
+  world-space AABBs join the shadow blocker list (actor reservation raised
+  96 -> 104). `FX_SpawnWoodSplinters` is the new break effect.
+- **Known limitation:** crate destruction is cosmetic/local in netplay (no
+  prop message yet), so clients and host can disagree about a crate's health;
+  it never affects enemy/player authority. Recorded in TODO.md.
+- **Verification:** `ninja check` and `ninja check-mj`; `test_physworld_mj`
+  now proves an impulse moves a prop, parking hides it and restoring a pose
+  brings it back; `test_projectiles` proves bullets damage a crate, a lethal
+  hit shatters it, and a hazard crate spawns a blast that hurts the player.
+
+### Day/night cycle and dynamic lighting
+
+- **New pure module `src/world/daynight.[ch]`.** It owns the clock, a
+  piecewise sky palette (night, dawn, noon, afternoon, sunset, dusk), the
+  east-west sun arc and the below-horizon moonlight fallback. At night the
+  light direction flips to the moon so the world keeps soft blue shadows
+  instead of going pitch black.
+- **The whole lighting chain follows the clock.** `Shadow_SetSun` now updates
+  the key direction, tangent basis, sun colour and hemisphere ambient every
+  frame (previously they were baked once in `Shadow_Init`). Fog colour follows
+  the horizon, skyline/clouds/horizon band dim with the palette, stars fade in
+  after dusk, the sun halo tracks the real sun while the moon gets a pale disc,
+  and lamp/map-light intensity rises at night.
+- **Settings:** DAY/NIGHT CYCLE (on/off), TIME OF DAY (0-23, also the fixed
+  hour when the cycle is off) and DAY LENGTH (2/5/10/20 real minutes) on the
+  MATCH page; persisted as `daynight`, `timeofday`, `daylength`. Defaults are
+  cycle on, 14:00, 5 minutes.
+- **Sky API:** `World_DrawSky` now takes horizon/zenith colours, star alpha and
+  sun-glow strength; `World_DrawSun` takes a tint and intensity.
+- **Verification:** new `tests/test_daynight` checks noon vs midnight, the
+  moon flip, cycle wrap/freeze, east/west arc, clock formatting and finite
+  output at 96 times of day; `test_settings` covers the new defaults,
+  round-trip and sanitising. Offscreen FBO captures at 08:00, 14:00, 18:00 and
+  00:00 were inspected: morning long shadows, bright noon, pink dusk and a
+  dark blue moonlit night with dimmed clouds.
+
+### Path-sampled contact ambient occlusion
+
+- The lit fragment shader casts one short cosine-weighted hemisphere ray
+  (`traceBoxes`, 2 m) against the same BVH and uses it to darken ambient light
+  in corners, under ledges and around crate feet. It is gated to HIGH/ULTRA so
+  LOW keeps its single sun ray. This is the practical "path traced" upgrade:
+  direct sun with jittered soft shadows + one-bounce ambient visibility, still
+  using the existing stackless BVH walk.
+
+### Shotgun, sliding and four-weapon HUD
+
+- **Shotgun (slot 4):** eight independent pellets per shell, 6-shell magazine,
+  slow pump cycle, heavy close-range damage and a purpose-built pump-action
+  viewmodel with wood furniture, sliding pump, shell loading and ejection.
+  Pellets use the existing projectile pipeline, so walls, enemies, barrels,
+  crates and ragdolls all react per pellet.
+- **Slide:** Ctrl while moving on the ground locks the travel direction,
+  boosts speed to 14.8 m/s with momentum bleed, drops the camera 0.58 m,
+  lowers the shadow silhouette and cancels on jump/ADS/timeout with a short
+  cooldown. Works with both the kinematic controller and the MuJoCo capsule.
+- **HUD:** weapon tabs are sized for four weapons; `1`-`4` select slots and the
+  mouse wheel cycles all four.
+- **Verification:** `test_projectiles` checks one shell spends exactly one
+  ammo and spawns exactly eight spread pellets that all resolve. Viewmodel
+  renders for slots 2 and 4 were inspected offscreen.
+
 ## 2026-12-18
 
 ### Pose-fitted actor shadow silhouettes

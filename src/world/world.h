@@ -106,8 +106,9 @@ int World_NavPath(const WorldMap* map, Vector3 from, Vector3 to,
 void World_DrawLit(const WorldMap* map, float time, Camera3D cam);
 // Unlit lines: drawn with the default shader.
 void World_DrawGrid(const WorldMap* map);
-void World_DrawSun(Vector3 camPos, Vector3 sunDir);
-void World_DrawSky(float time, Vector3 camPos, float limit, Vector3 sunDir);
+void World_DrawSun(Vector3 camPos, Vector3 sunDir, Color tint, float intensity);
+void World_DrawSky(float time, Vector3 camPos, float limit, Vector3 sunDir,
+                   Color horizon, Color zenith, float starAlpha, float sunGlow);
 
 // Shadow blockers: collision boxes near camPos plus the classic trees and
 // tower beacon that are presentation-only. Results are sorted nearest-first
@@ -120,5 +121,10 @@ bool World_MoveCollides(Vector3 pos, Vector3 half, const Box* boxes, int count);
 float World_RayHitBoxes(Ray ray, const Box* boxes, int count, Vector3* outPoint);
 bool World_LOS(Vector3 from, Vector3 to, const Box* boxes, int count);
 float World_GroundHeightAt(float x, float z, const Box* boxes, int count);
+
+// Deterministic destructible-prop anchors (feet positions, y = half height).
+// Derived from the already-validated barrel/pickup spots plus the map seed, so
+// the physics model and the gameplay prop list agree without extra state.
+int World_GatherPropSpots(const WorldMap* map, Vector3* out, int max);
 
 #endif

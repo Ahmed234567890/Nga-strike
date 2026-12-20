@@ -10,6 +10,8 @@
 #define PLAYER_WALK_SPEED    8.0f
 #define PLAYER_SPRINT_SPEED  12.4f
 #define PLAYER_ADS_SPEED     4.4f
+#define PLAYER_SLIDE_SPEED   14.8f
+#define PLAYER_SLIDE_TIME    0.62f
 #define PLAYER_STEP_UP       0.55f
 
 void Player_Init(Player* p);

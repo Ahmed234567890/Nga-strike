@@ -110,6 +110,9 @@ typedef struct {
     int locExposure;
 
     Vector3 sunDir;   // world-space direction TO the sun (normalized)
+    Vector3 sunColor; // colour * intensity, uploaded every frame
+    Vector3 ambientSky;
+    Vector3 ambientGround;
 } ShadowMap;
 
 void Shadow_Init(ShadowMap* s);
@@ -127,6 +130,10 @@ void Shadow_SetQuality(ShadowMap* s, int quality);
 // Shadow_SetQuality / the enabled flag.
 void Shadow_SetGrade(ShadowMap* s, float exposure, float contrast, float saturation);
 void Shadow_SetLampShadows(ShadowMap* s, bool on);
+// Day/night: move the key light and re-tint sun/ambient. Applied on the next
+// Shadow_ApplyLit (the light is uploaded per frame, not baked at init).
+void Shadow_SetSun(ShadowMap* s, Vector3 sunDir, Vector3 sunColor,
+                   Vector3 ambientSky, Vector3 ambientGround);
 
 // Upload this frame's blockers. Called once before the lit pass; the boxes are
 // packed into a BVH and read with texelFetch, so there is no uniform-array size

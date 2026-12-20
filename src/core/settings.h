@@ -28,6 +28,9 @@ typedef struct {
     bool  infighting;     // bots also target/damage each other (chaos mode)
     int   worldMode;      // 0 classic, 1 random 100, 2 random 256
     uint32_t worldSeed;   // deterministic seed for the random layouts
+    bool  dayNight;       // advance the day/night cycle
+    int   timeOfDay;      // start hour 0..23 (fixed when the cycle is off)
+    int   dayLength;      // real seconds per 24 h cycle
 
     // ---- video ----
     int   fpsLimit;       // 0 = uncapped, else 30/60/120/144/240

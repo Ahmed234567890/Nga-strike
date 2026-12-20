@@ -219,8 +219,25 @@ void FX_SpawnSpark(Particle* p, int pc, Vector3 pos, int n) {
     }
 }
 
-void FX_SpawnBlood(Particle* p, int pc, Vector3 pos, int n) {
+void FX_SpawnWoodSplinters(Particle* p, int pc, Vector3 pos, int n) {
     for (int i = 0; i < n; i++) {
+        Vector3 v = { RandRange(-4.5f, 4.5f), RandRange(0.8f, 5.5f), RandRange(-4.5f, 4.5f) };
+        Color c = (i & 3) == 0 ? (Color){ 168, 128, 78, 255 }
+                : (i & 3) == 1 ? (Color){ 120, 86, 50, 255 }
+                : (i & 3) == 2 ? (Color){ 92, 64, 38, 255 }
+                               : (Color){ 205, 172, 122, 255 };
+        SpawnOne(p, pc, pos, v, RandRange(0.35f, 0.8f), RandRange(0.035f, 0.085f),
+                 0.02f, c, -14.0f, 0.9f);
+    }
+    // A little dust so the break reads as a burst, not a pile of dots.
+    for (int i = 0; i < n / 3; i++) {
+        Vector3 v = { RandRange(-0.7f, 0.7f), RandRange(0.3f, 1.2f), RandRange(-0.7f, 0.7f) };
+        SpawnOne(p, pc, pos, v, RandRange(0.3f, 0.6f), 0.06f, 0.2f,
+                 (Color){ 176, 156, 126, 120 }, 1.0f, 1.4f);
+    }
+}
+
+void FX_SpawnBlood(Particle* p, int pc, Vector3 pos, int n) {    for (int i = 0; i < n; i++) {
         Vector3 v = { RandRange(-3.2f, 3.2f), RandRange(-0.5f, 3.8f), RandRange(-3.2f, 3.2f) };
         Color c = (i & 3) == 0 ? (Color){ 120, 8, 8, 255 } : (Color){ 185, 22, 22, 255 };
         SpawnOne(p, pc, pos, v, RandRange(0.25f, 0.6f), RandRange(0.045f, 0.095f), 0.015f, c, -13.0f, 0.8f);

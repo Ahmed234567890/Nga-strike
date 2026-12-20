@@ -9,6 +9,9 @@ void Weapon_Init(Weapon* w, int count) {
           0.016f, 0.010f, 0.085f, 48.0f, 0.55f, 0.022f, 0.008f, 100.0f, true, false },
         { "SNIPER", 5, 5, 25, 25, 1.25f, 2.6f, 120.0f, 400.0f,
           0.05f, 0.018f, 0.22f, 18.0f, 0.25f, 0.03f, 0.0008f, 220.0f, false, true },
+        // pump shotgun: 8 pellets per shot, brutal up close, falls off hard
+        { "SHOTGUN", 6, 6, 36, 36, 0.85f, 2.4f, 13.0f, 18.0f,
+          0.055f, 0.020f, 0.16f, 60.0f, 0.35f, 0.085f, 0.060f, 60.0f, false, false },
     };
     int n = count < WEAPON_COUNT ? count : WEAPON_COUNT;
     for (int i = 0; i < n; i++) w[i] = defs[i];
@@ -806,6 +809,119 @@ static void DrawSniperModel(float muzzleTimer, float reloadT, float shotAge,
     }
 }
 
+// ---------------------------------------------------------------------------
+// SHOTGUN — pump-action, wood furniture, fat tube magazine. The sight line is
+// the top of the receiver, so ADS lines the bead up with the camera axis.
+// ---------------------------------------------------------------------------
+static void DrawShotgunModel(float muzzleTimer, float reloadT, float shotAge,
+                             bool emptyReload) {
+    (void)emptyReload;
+    // Pump stroke after a shot: back, dwell, forward.
+    float pump = 0.0f;
+    if (shotAge >= 0.0f && shotAge < 0.55f) {
+        float t = shotAge / 0.55f;
+        pump = sinf(ClampF((t - 0.10f) / 0.80f, 0.0f, 1.0f) * PI) * 0.13f;
+    }
+    bool reloading = reloadT > 0.0f;
+    float load = reloading ? reloadT : 0.0f;
+
+    // ---- stock ----
+    if (s_adsBlend < 0.70f) {
+        Part((Vector3){ 0, -0.130f, 0.270f }, (Vector3){ 0.095f, 0.120f, 0.300f }, C_WOOD);
+        Part((Vector3){ 0, -0.165f, 0.420f }, (Vector3){ 0.100f, 0.140f, 0.140f }, C_WOOD);
+        Part((Vector3){ 0, -0.180f, 0.490f }, (Vector3){ 0.105f, 0.140f, 0.028f }, C_WOOD_DK);
+        Part((Vector3){ 0, -0.070f, 0.290f }, (Vector3){ 0.085f, 0.020f, 0.220f }, C_WOOD_LIT);
+        Part((Vector3){ 0, -0.230f, 0.400f }, (Vector3){ 0.045f, 0.022f, 0.040f }, C_STEEL_DK);
+    }
+
+    // ---- receiver ----
+    Part((Vector3){ 0, -0.120f, -0.110f }, (Vector3){ 0.100f, 0.140f, 0.420f }, C_GUN);
+    Part((Vector3){ 0, -0.045f, -0.110f }, (Vector3){ 0.092f, 0.035f, 0.380f }, C_GUN_LIT);
+    Part((Vector3){ 0, -0.025f, -0.110f }, (Vector3){ 0.060f, 0.008f, 0.340f }, C_STEEL_DK);
+    for (int s = -1; s <= 1; s += 2)
+        Part((Vector3){ s * 0.052f, -0.120f, -0.110f }, (Vector3){ 0.006f, 0.120f, 0.400f }, C_GUN_DK);
+    // ejection port + lifter
+    Part((Vector3){ 0.052f, -0.095f, -0.060f }, (Vector3){ 0.008f, 0.060f, 0.150f }, C_STEEL);
+    Part((Vector3){ 0, -0.200f, -0.090f }, (Vector3){ 0.070f, 0.018f, 0.190f }, C_GUN);
+
+    // ---- barrel + magazine tube ----
+    Cyl((Vector3){ 0, -0.030f, -0.300f }, (Vector3){ 0, -0.030f, -1.210f },
+        0.030f, 0.026f, C_STEEL);
+    Cyl((Vector3){ 0, -0.030f, -1.210f }, (Vector3){ 0, -0.030f, -1.220f },
+        0.023f, 0.023f, C_BLACK);
+    Cyl((Vector3){ 0, -0.120f, -0.330f }, (Vector3){ 0, -0.120f, -1.040f },
+        0.024f, 0.024f, C_STEEL_DK);
+    Cyl((Vector3){ 0, -0.120f, -1.040f }, (Vector3){ 0, -0.120f, -1.060f },
+        0.028f, 0.028f, C_STEEL);
+    // barrel/tube clamp
+    Part((Vector3){ 0, -0.075f, -0.980f }, (Vector3){ 0.070f, 0.110f, 0.030f }, C_STEEL_DK);
+
+    // ---- sliding pump handguard ----
+    float pz = -0.640f + pump;
+    Part((Vector3){ 0, -0.115f, pz }, (Vector3){ 0.098f, 0.115f, 0.300f }, C_WOOD);
+    Part((Vector3){ 0, -0.055f, pz }, (Vector3){ 0.092f, 0.020f, 0.280f }, C_WOOD_LIT);
+    for (int i = 0; i < 5; i++)
+        Part((Vector3){ 0, -0.130f, pz - 0.110f + (float)i * 0.055f },
+             (Vector3){ 0.102f, 0.070f, 0.016f }, C_WOOD_DK);
+
+    // ---- bead sight ----
+    Part((Vector3){ 0, 0.0f, -1.185f }, (Vector3){ 0.012f, 0.020f, 0.014f }, C_STEEL);
+    Part((Vector3){ 0, 0.012f, -1.185f }, (Vector3){ 0.009f, 0.008f, 0.010f }, C_TRITIUM);
+
+    // ---- trigger group + right hand ----
+    Part((Vector3){ 0, -0.220f, 0.030f }, (Vector3){ 0.070f, 0.030f, 0.170f }, C_GUN);
+    Part((Vector3){ 0, -0.175f, 0.075f }, (Vector3){ 0.016f, 0.050f, 0.016f }, C_STEEL);
+    HandSpec rh = {
+        .palm = { 0.050f, -0.300f, 0.150f }, .palmSize = { 0.075f, 0.130f, 0.100f },
+        .knuckle = { 0.040f, -0.240f, 0.090f }, .stackStep = { 0, -0.032f, 0 }, .fingers = 4,
+        .seg1 = { -0.006f, -0.004f, -0.070f }, .seg2 = { -0.040f, -0.006f, -0.010f },
+        .thumbA = { 0.020f, -0.205f, 0.165f }, .thumbB = { -0.048f, -0.230f, 0.085f },
+        .wrist = { 0.075f, -0.375f, 0.180f }, .anchor = { 0.400f, -0.700f, 0.420f },
+        .fingerTh = 0.027f, .armTh = 0.078f
+    };
+    DrawHandSpec(&rh);
+
+    // ---- left hand: rides the pump, feeds shells during a reload ----
+    Vector3 lHand = { -0.020f, -0.175f, pz + 0.020f };
+    if (reloading) {
+        // reach to the belt, carry a shell to the port, then slap the pump
+        float reach = Phase(load, 0.10f, 0.30f) * (1.0f - Phase(load, 0.62f, 0.80f));
+        Vector3 belt = { 0.020f, -0.420f, 0.020f };
+        Vector3 port = { 0.030f, -0.150f, -0.060f };
+        lHand = Vector3Lerp(lHand, belt, reach);
+        float seat = Phase(load, 0.45f, 0.62f) * (1.0f - Phase(load, 0.70f, 0.85f));
+        lHand = Vector3Lerp(lHand, port, seat);
+        if (load > 0.85f) lHand.z += sinf((load - 0.85f) / 0.15f * PI) * 0.08f;
+    }
+    HandSpec lh = rh;
+    lh.palm = lHand;
+    lh.palmSize = (Vector3){ 0.055f, 0.095f, 0.155f };
+    lh.knuckle = Vector3Add(lHand, (Vector3){ 0.045f, 0.050f, 0.060f });
+    lh.stackStep = (Vector3){ 0, 0, -0.038f };
+    lh.seg1 = (Vector3){ 0.042f, 0.000f, -0.005f };
+    lh.seg2 = (Vector3){ 0.015f, -0.032f, 0.000f };
+    lh.thumbA = Vector3Add(lHand, (Vector3){ -0.008f, 0.042f, 0.090f });
+    lh.thumbB = Vector3Add(lHand, (Vector3){ -0.018f, 0.032f, -0.040f });
+    lh.wrist = Vector3Add(lHand, (Vector3){ -0.030f, -0.028f, 0.110f });
+    lh.anchor = (Vector3){ -0.410f, -0.620f, -0.380f };
+    lh.fingerTh = 0.025f; lh.armTh = 0.070f;
+    DrawHandSpec(&lh);
+
+    // ---- effects ----
+    DrawMuzzleFlash((Vector3){ 0, -0.030f, -1.280f }, 0.120f, muzzleTimer);
+    if (shotAge >= 0.0f && shotAge < 0.42f)
+        DrawShell((Vector3){ 0.058f, -0.095f, -0.050f }, shotAge, 1.0f);
+    // red hull being loaded during a reload
+    if (reloading && load > 0.30f && load < 0.66f) {
+        float gt = Phase(load, 0.30f, 0.66f);
+        Vector3 sp = Vector3Lerp((Vector3){ 0.020f, -0.420f, 0.020f },
+                                 (Vector3){ 0.030f, -0.170f, -0.070f }, gt);
+        Part(sp, (Vector3){ 0.026f, 0.026f, 0.058f }, (Color){ 150, 30, 26, 255 });
+        Part(Vector3Add(sp, (Vector3){ 0, 0, 0.030f }),
+             (Vector3){ 0.028f, 0.028f, 0.012f }, C_BRASS);
+    }
+}
+
 void Weapon_DrawViewmodel(int index, Vector3 off, float muzzleTimer, float reloadT,
                           bool emptyReload, float adsBlend, float time,
                           float sprintBlend, float moveRoll, float shotAge,
@@ -830,6 +946,10 @@ void Weapon_DrawViewmodel(int index, Vector3 off, float muzzleTimer, float reloa
         hip = (Vector3){ 0.280f, -0.320f, -1.340f };
         ads = (Vector3){ 0.000f,  0.000f, -1.020f };
         hipYaw = 3.5f; hipPitch = 0.6f;
+    } else if (index == 3) {
+        hip = (Vector3){ 0.310f, -0.350f, -1.300f };
+        ads = (Vector3){ 0.000f,  0.000f, -1.040f };
+        hipYaw = 4.5f; hipPitch = 0.9f;
     }
 
     Vector3 pos = Vector3Lerp(hip, ads, ab);
@@ -857,7 +977,7 @@ void Weapon_DrawViewmodel(int index, Vector3 off, float muzzleTimer, float reloa
     float recoil = 0.0f;
     if (shotAge >= 0.0f && shotAge < 0.35f) {
         float k = expf(-shotAge * 18.0f);
-        recoil = (index == 0 ? 3.0f : index == 1 ? 2.2f : 1.0f) * k;
+        recoil = (index == 0 ? 3.0f : index == 1 ? 2.2f : index == 3 ? 4.0f : 1.0f) * k;
     }
 
     rlPushMatrix();
@@ -876,7 +996,8 @@ void Weapon_DrawViewmodel(int index, Vector3 off, float muzzleTimer, float reloa
 
     if (index == 0) DrawPistolModel(muzzleTimer, reloadT, shotAge, emptyReload);
     else if (index == 1) DrawAKRModel(muzzleTimer, reloadT, shotAge, emptyReload);
-    else DrawSniperModel(muzzleTimer, reloadT, shotAge, emptyReload);
+    else if (index == 2) DrawSniperModel(muzzleTimer, reloadT, shotAge, emptyReload);
+    else DrawShotgunModel(muzzleTimer, reloadT, shotAge, emptyReload);
     rlPopMatrix();
 }
 

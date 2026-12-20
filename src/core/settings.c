@@ -22,6 +22,9 @@ void Settings_Default(Settings* s) {
     s->infighting = false;  // preserve the original bots-vs-players behavior
     s->worldMode = 0;       // CLASSIC
     s->worldSeed = 1u;
+    s->dayNight = true;     // living sky by default
+    s->timeOfDay = 14;      // mid-afternoon: mirrors the classic key light
+    s->dayLength = 300;     // five real minutes per 24 h
 
     // Video defaults preserve the pre-menu look exactly.
     s->fpsLimit = 0;        // uncapped
@@ -86,6 +89,9 @@ void Settings_Load(Settings* s, const char* path) {
         else if (!strcmp(key, "infighting")) s->infighting = (iv != 0);
         else if (!strcmp(key, "world")) s->worldMode = iv;
         else if (!strcmp(key, "worldseed")) s->worldSeed = (uint32_t)strtoul(val, NULL, 10);
+        else if (!strcmp(key, "daynight")) s->dayNight = (iv != 0);
+        else if (!strcmp(key, "timeofday")) s->timeOfDay = iv;
+        else if (!strcmp(key, "daylength")) s->dayLength = iv;
         else if (!strcmp(key, "fpslimit")) s->fpsLimit = iv;
         else if (!strcmp(key, "msaa")) s->msaa = (iv != 0);
         else if (!strcmp(key, "lampshadows")) s->lampShadows = (iv != 0);
@@ -127,6 +133,9 @@ void Settings_Load(Settings* s, const char* path) {
     if (s->shadowQuality < 0 || s->shadowQuality > 3) s->shadowQuality = 3;
     if (s->worldMode < 0 || s->worldMode > 2) s->worldMode = 0;
     if (s->worldSeed == 0) s->worldSeed = 1u;
+    if (s->timeOfDay < 0 || s->timeOfDay > 23) s->timeOfDay = 14;
+    if (s->dayLength != 120 && s->dayLength != 300 &&
+        s->dayLength != 600 && s->dayLength != 1200) s->dayLength = 300;
     if (s->fov < 50) s->fov = 50;
     if (s->fov > 110) s->fov = 110;
     s->sens = ClampF(s->sens, 0.0005f, 0.02f);
@@ -168,6 +177,9 @@ void Settings_Save(const Settings* s, const char* path) {
     fprintf(f, "infighting %d\n", s->infighting ? 1 : 0);
     fprintf(f, "world %d\n", s->worldMode);
     fprintf(f, "worldseed %u\n", s->worldSeed);
+    fprintf(f, "daynight %d\n", s->dayNight ? 1 : 0);
+    fprintf(f, "timeofday %d\n", s->timeOfDay);
+    fprintf(f, "daylength %d\n", s->dayLength);
     fprintf(f, "fpslimit %d\n", s->fpsLimit);
     fprintf(f, "msaa %d\n", s->msaa ? 1 : 0);
     fprintf(f, "lampshadows %d\n", s->lampShadows ? 1 : 0);

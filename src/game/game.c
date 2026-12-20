@@ -18,6 +18,7 @@ enum {
     BULLET_HIT_ENEMY,
     BULLET_HIT_PEER,
     BULLET_HIT_BARREL,
+    BULLET_HIT_PROP,
     BULLET_HIT_RAGDOLL,
 };
 
@@ -27,6 +28,8 @@ enum {
 
 static void Game_UpdateProjectiles(Game* g, float dt);
 static void Game_DrawProjectiles(const Game* g);
+static void ExplodeBarrel(Game* g, int idx, Vector3 hitPos, int credit, bool fromNet);
+static void Game_PropBlast(Game* g, int idx, Vector3 hitPos);
 
 static Vector3 ShotDir(const Game* g, const Weapon* w, Vector3 forward) {
     float spread = w->spreadHip + (w->spreadAds - w->spreadHip) * g->adsBlend;
@@ -54,6 +57,199 @@ static void Barrels_Init(Barrel* b, const Vector3* spots, int n) {
         if (b[i].alive) b[i].position = spots[i];
         b[i].respawnTimer = b[i].alive ? 0.0f : 1e9f;
         b[i].flash = 0;
+    }
+}
+
+// ---- Destructible props --------------------------------------------------
+// Crates live in the gameplay layer (health, respawn, hit feedback). When the
+// MuJoCo build is active their transforms come from free rigid bodies in the
+// physics world; otherwise they stay at their home spot but still shatter.
+static BoundingBox PropBox(const Prop* p) {
+    Matrix m = QuaternionToMatrix(p->rotation);
+    Vector3 h = p->half;
+    Vector3 ext = {
+        fabsf(m.m0) * h.x + fabsf(m.m4) * h.y + fabsf(m.m8) * h.z,
+        fabsf(m.m1) * h.x + fabsf(m.m5) * h.y + fabsf(m.m9) * h.z,
+        fabsf(m.m2) * h.x + fabsf(m.m6) * h.y + fabsf(m.m10) * h.z,
+    };
+    return (BoundingBox){ Vector3Subtract(p->position, ext),
+                          Vector3Add(p->position, ext) };
+}
+
+static void Props_Init(Game* g) {
+    Vector3 homes[MAX_PROPS];
+    int n = World_GatherPropSpots(&g->world, homes, MAX_PROPS);
+    int physN = Phys_PropCount(g->phys);
+    for (int i = 0; i < MAX_PROPS; i++) {
+        Prop* p = &g->props[i];
+        memset(p, 0, sizeof(*p));
+        p->half = (Vector3){ PROP_HALF, PROP_HALF, PROP_HALF };
+        p->rotation = QuaternionIdentity();
+        p->maxHealth = PROP_HEALTH;
+        p->health = PROP_HEALTH;
+        p->alive = i < n;
+        p->home = p->alive ? homes[i] : (Vector3){ 0.0f, -1000.0f, 0.0f };
+        p->position = p->home;
+        // Every third crate is a red hazard crate: destroying it detonates.
+        p->explosive = p->alive && (i % 3) == 2;
+        p->physId = i < physN ? i : -1;
+        p->respawnTimer = p->alive ? 0.0f : 1e9f;
+        if (p->alive && p->physId >= 0) {
+            Vector3 pp, pv;
+            Quaternion pr;
+            if (Phys_GetProp(g->phys, p->physId, &pp, &pr, &pv)) {
+                p->position = pp;
+                p->rotation = pr;
+                p->velocity = pv;
+            }
+        }
+    }
+}
+
+static void Prop_Respawn(Game* g, Prop* p) {
+    p->alive = true;
+    p->health = p->maxHealth;
+    p->flash = 0;
+    p->respawnTimer = 0;
+    p->position = p->home;
+    p->rotation = QuaternionIdentity();
+    p->velocity = (Vector3){ 0 };
+    if (p->physId >= 0)
+        Phys_SetPropPose(g->phys, p->physId, p->home, QuaternionIdentity());
+}
+
+static void Props_Update(Game* g, float dt) {
+    bool client = g->net.active && g->net.mode == NET_CLIENT;
+    for (int i = 0; i < MAX_PROPS; i++) {
+        Prop* p = &g->props[i];
+        if (p->flash > 0) p->flash -= dt;
+        if (!p->alive) {
+            if (client || p->respawnTimer >= 1e8f) continue;
+            p->respawnTimer -= dt;
+            if (p->respawnTimer <= 0) {
+                // Do not materialise a crate on top of the player.
+                if (Vector3Distance(g->player.position, p->home) < 3.0f)
+                    p->respawnTimer = 1.5f;
+                else
+                    Prop_Respawn(g, p);
+            }
+            continue;
+        }
+        if (p->physId >= 0) {
+            Vector3 pp, pv;
+            Quaternion pr;
+            if (Phys_GetProp(g->phys, p->physId, &pp, &pr, &pv)) {
+                p->position = pp;
+                p->rotation = pr;
+                p->velocity = pv;
+            } else {
+                p->alive = false;
+                p->respawnTimer = PROP_RESPAWN_TIME;
+            }
+        }
+    }
+}
+
+static void Game_DamageProp(Game* g, int idx, float dmg, Vector3 hitPos,
+                            Vector3 dir) {
+    Prop* p = &g->props[idx];
+    if (!p->alive) return;
+    p->health -= dmg;
+    p->flash = 0.12f;
+    FX_SpawnWoodSplinters(g->particles, MAX_PARTICLES, hitPos, 6);
+    Audio_PlayHit(&g->audio, 1.22f + RandomFloat() * 0.10f);
+    if (p->physId >= 0 && Vector3LengthSqr(dir) > 1e-4f) {
+        Vector3 imp = Vector3Scale(Vector3Normalize(dir), dmg * 1.1f);
+        imp.y += dmg * 0.10f;
+        Phys_ApplyPropImpulse(g->phys, p->physId, imp, hitPos);
+    }
+    g->hitMarkerType = 1;
+    g->hitMarkerTimer = HITMARKER_TIME;
+    if (p->health > 0) return;
+
+    p->alive = false;
+    p->respawnTimer = PROP_RESPAWN_TIME;
+    FX_SpawnWoodSplinters(g->particles, MAX_PARTICLES, p->position, 24);
+    FX_SpawnSmoke(g->particles, MAX_PARTICLES, p->position, 3);
+    FX_AddDecal(g->decals, MAX_DECALS,
+                (Vector3){ p->position.x, 0.10f, p->position.z }, 0.85f,
+                (Color){ 74, 54, 32, 200 }, &g->decalCursor);
+    Audio_PlayHit(&g->audio, 0.72f);
+    if (!(g->net.active && g->net.mode == NET_CLIENT)) g->score += 15;
+    if (p->physId >= 0) Phys_ParkProp(g->phys, p->physId);
+    if (p->explosive) Game_PropBlast(g, idx, hitPos);
+}
+
+// Radial blast on crates: impulse the rigid bodies outward and up, damage by
+// distance. Called from ExplodeBarrel so barrels chain into crates.
+static void Props_Blast(Game* g, Vector3 c, float radius, float power) {
+    for (int i = 0; i < MAX_PROPS; i++) {
+        Prop* p = &g->props[i];
+        if (!p->alive) continue;
+        float d = Vector3Distance(p->position, c);
+        if (d > radius) continue;
+        float fall = 1.0f - d / radius;
+        Vector3 away = d > 0.01f
+            ? Vector3Scale(Vector3Subtract(p->position, c), 1.0f / d)
+            : (Vector3){ 0.0f, 1.0f, 0.0f };
+        if (p->physId >= 0) {
+            Vector3 imp = Vector3Scale(away, power * fall);
+            imp.y += power * fall * 0.45f;
+            Phys_ApplyPropImpulse(g->phys, p->physId, imp, p->position);
+        }
+        Game_DamageProp(g, i, BARREL_DAMAGE * 0.7f * fall, p->position, away);
+    }
+}
+
+static void DrawProps(const Game* g, float time, bool fakeBlobs) {
+    for (int i = 0; i < MAX_PROPS; i++) {
+        const Prop* p = &g->props[i];
+        if (!p->alive) continue;
+        if (fakeBlobs) {
+            rlDrawRenderBatchActive();
+            rlDisableDepthMask();
+            DrawCylinder((Vector3){ p->position.x, 0.14f, p->position.z },
+                         0.72f, 0.72f, 0.02f, 10, (Color){ 0, 0, 0, 60 });
+            rlDrawRenderBatchActive();
+            rlEnableDepthMask();
+        }
+        bool hot = p->flash > 0;
+        Color wood = hot ? WHITE : p->explosive ? (Color){ 138, 46, 34, 255 }
+                                               : (Color){ 132, 96, 58, 255 };
+        Color dark = hot ? WHITE : p->explosive ? (Color){ 78, 24, 18, 255 }
+                                               : (Color){ 88, 60, 34, 255 };
+        Color steel = hot ? WHITE : (Color){ 70, 70, 74, 255 };
+        Matrix rot = QuaternionToMatrix(p->rotation);
+        rlPushMatrix();
+        rlTranslatef(p->position.x, p->position.y, p->position.z);
+        rlMultMatrixf((const float*)&rot);
+        DrawCube((Vector3){ 0 }, 0.98f, 0.98f, 0.98f, wood);
+        DrawCube((Vector3){ 0, 0.36f, 0 }, 1.02f, 0.10f, 1.02f, dark);
+        DrawCube((Vector3){ 0, -0.36f, 0 }, 1.02f, 0.10f, 1.02f, dark);
+        for (int sx = -1; sx <= 1; sx += 2) {
+            for (int sz = -1; sz <= 1; sz += 2) {
+                DrawCube((Vector3){ sx * 0.44f, 0, sz * 0.44f },
+                         0.12f, 1.01f, 0.12f, dark);
+                DrawCube((Vector3){ sx * 0.445f, 0.30f, sz * 0.445f },
+                         0.10f, 0.10f, 0.10f, steel);
+            }
+        }
+        // Damage cracks: dark chips grow as health drops.
+        float hurt = 1.0f - ClampF(p->health / p->maxHealth, 0.0f, 1.0f);
+        if (hurt > 0.25f) {
+            DrawCube((Vector3){ 0.12f, 0.05f, 0.50f },
+                     0.30f * hurt, 0.05f + 0.28f * hurt, 0.02f,
+                     (Color){ 52, 34, 20, 255 });
+        }
+        if (p->explosive) {
+            Color haz = hot ? WHITE : (Color){ 235, 190, 60, 255 };
+            DrawCube((Vector3){ 0, 0.02f, 0.505f }, 0.72f, 0.15f, 0.02f, haz);
+            DrawCube((Vector3){ 0, 0.02f, -0.505f }, 0.72f, 0.15f, 0.02f, haz);
+            DrawSphereEx((Vector3){ 0, 0.44f, 0 }, 0.055f, 6, 4,
+                         (Color){ 255, 60, 40, 255 });
+        }
+        rlPopMatrix();
+        (void)time;
     }
 }
 
@@ -108,6 +304,7 @@ static void Game_LoadWorldEntities(Game* g) {
         g->enemies[i].respawnTimer = 1e9f;
     }
     Barrels_Init(g->barrels, g->world.barrelSpots, g->world.barrelCount);
+    Props_Init(g);
     Pickup_Init(g->pickups, g->world.pickupCount, g->world.pickupSpots, g->world.pickupTypes);
     // Clients mirror the host's enemy state, so keep the locally-generated
     // proxies dormant until the next snapshot (or welcome) fills them in.
@@ -121,6 +318,8 @@ void Game_Init(Game* g, const Settings* initialSettings) {
     if (initialSettings) g->set = *initialSettings;
     else Settings_Load(&g->set, "nga.cfg");
     g->nextWorldMode = (WorldMode)g->set.worldMode;
+    DayNight_Init(&g->dayNight, g->set.dayNight, (float)g->set.timeOfDay,
+                  (float)g->set.dayLength);
     Player_Init(&g->player);
     Weapon_Init(g->weapons, WEAPON_COUNT);
     g->curWeapon = 0;
@@ -490,14 +689,81 @@ static void ExplodeBarrel(Game* g, int idx, Vector3 hitPos, int credit, bool fro
             else g->barrels[i].flash = 0.2f;
         }
     }
+    // crates caught in the blast get shoved and splintered
+    Props_Blast(g, c, BARREL_BLAST, 85.0f);
     // host announces the blast so every peer replays it on their own world
     if (!fromNet && g->net.active && g->net.mode == NET_HOST)
         Net_NotifyBarrel(&g->net, idx, c);
 }
 
+// A hazard crate detonates when its health runs out: smaller than a barrel
+// blast, but it chains barrels and other hazard crates.
+static void Game_PropBlast(Game* g, int idx, Vector3 hitPos) {
+    Vector3 c = g->props[idx].position;
+    const float R = 6.5f;
+    (void)hitPos;
+    FX_SpawnExplosion(g->explosions, MAX_EXPLOSIONS, g->particles, MAX_PARTICLES, c, 4);
+    FX_AddDecal(g->decals, MAX_DECALS, (Vector3){ c.x, 0.10f, c.z }, 1.6f,
+                (Color){ 18, 13, 9, 225 }, &g->decalCursor);
+    Audio_PlayExplosion(&g->audio);
+    g->trauma = fminf(1.0f, g->trauma + 0.9f);
+    g->boomTimer = BOOM_LIGHT_TIME * 0.8f;
+    g->boomPos = c;
+
+    bool clientSide = g->net.active && g->net.mode == NET_CLIENT;
+    if (!clientSide) {
+        Enemy_AlertAll(g->enemies, MAX_ENEMIES, c, 36.0f);
+        for (int i = 0; i < MAX_ENEMIES; i++) {
+            Enemy* e = &g->enemies[i];
+            if (!e->alive) continue;
+            float d = Vector3Distance(e->position, c);
+            if (d >= R) continue;
+            float dmg = 130.0f * (1.0f - d / R * 0.55f);
+            HitResult r = Enemy_ApplyDamage(e, dmg, HIT_TORSO);
+            FX_SpawnBlood(g->particles, MAX_PARTICLES, e->position, 8);
+            DamageFX_SpawnNumber(g->dmgNums, MAX_DAMAGE_NUMBERS, e->position,
+                                 dmg, r.killed ? 2 : 0);
+            if (r.killed) {
+                Audio_PlayEnemyDie(&g->audio, 0.9f + RandomFloat() * 0.2f);
+                Vector3 ragDir = d > 0.01f
+                    ? (Vector3){ (e->position.x - c.x) / d, 0.45f,
+                                 (e->position.z - c.z) / d }
+                    : (Vector3){ 0.0f, 1.0f, 0.0f };
+                SpawnEnemyRagdoll(g, i, e->position, ragDir,
+                                  30.0f + 28.0f * (1.0f - d / R));
+                g->kills++;
+                g->score += e->elite ? 200 : 100;
+                g->hitMarkerType = 3;
+                g->hitMarkerTimer = HITMARKER_TIME;
+            }
+        }
+    }
+    float pd = Vector3Distance(g->player.position, c);
+    if (pd < R) {
+        float dmg = 110.0f * 0.60f * (1.0f - pd / R * 0.5f);
+        if (Player_TakeDamage(&g->player, dmg)) {
+            g->damageFlash = 0.6f;
+            DamageFX_SpawnIndicator(g->dmgInds, MAX_DAMAGE_INDICATORS, c);
+            PlaySoundPitched(g->audio.playerHurt, 0.8f);
+        }
+    }
+    for (int i = 0; i < MAX_BARRELS; i++) {
+        Barrel* b = &g->barrels[i];
+        if (!b->alive) continue;
+        Vector3 bc = { b->position.x, 0.9f, b->position.z };
+        if (Vector3Distance(bc, c) >= R) continue;
+        b->health -= 150.0f;
+        if (b->health <= 0) ExplodeBarrel(g, i, bc, g->net.myId, false);
+        else b->flash = 0.2f;
+    }
+    // other crates in range: shove and splinter (explosive ones may chain)
+    Props_Blast(g, c, R, 60.0f);
+}
+
 static float WeaponBulletSpeed(int weapon) {
     if (weapon == 0) return 320.0f;   // pistol
     if (weapon == 2) return 900.0f;   // sniper
+    if (weapon == 3) return 380.0f;   // shotgun pellets
     return 560.0f;                    // AKR
 }
 
@@ -591,6 +857,17 @@ static void Game_ApplyBulletHit(Game* g, Projectile* p, int hitType,
                 g->hitMarkerTimer = HITMARKER_TIME;
             }
         }
+        return;
+    }
+
+    if (hitType == BULLET_HIT_PROP) {
+        if (hitIndex < 0 || hitIndex >= MAX_PROPS) return;
+        Prop* pr = &g->props[hitIndex];
+        if (!pr->alive) return;
+        // Crates are cosmetic scoring targets, so a client keeps its own copy
+        // (no authority conflict with the host's enemy/barrel state).
+        float dmg = p->weapon == 2 ? p->damage * 1.6f : p->damage;
+        Game_DamageProp(g, hitIndex, dmg, hitPos, ray.direction);
         return;
     }
 
@@ -836,6 +1113,19 @@ static void Game_UpdateProjectiles(Game* g, float dt) {
             }
         }
 
+        for (int r = 0; r < MAX_PROPS; r++) {
+            if (!g->props[r].alive) continue;
+            RayCollision rc = GetRayCollisionBox(ray, PropBox(&g->props[r]));
+            if (rc.hit && rc.distance < nearest) {
+                nearest = rc.distance;
+                hitType = BULLET_HIT_PROP;
+                hitIndex = r;
+                headHit = false;
+                hitPos = rc.point;
+                hitNormal = rc.normal;
+            }
+        }
+
         if (g->ragdolls) {
             int slot = -1, part = -1;
             Vector3 rp = { 0 }, rn = { 0 };
@@ -876,6 +1166,7 @@ static void Game_DrawProjectiles(const Game* g) {
         if (!p->active) continue;
         Color c = p->weapon == 2 ? (Color){ 150, 210, 255, 255 }
                 : p->weapon == 0 ? (Color){ 255, 225, 140, 255 }
+                : p->weapon == 3 ? (Color){ 255, 190, 110, 255 }
                                  : (Color){ 255, 185, 90, 255 };
         DrawLine3D(p->prevPosition, p->position, c);
         DrawSphereEx(p->position, 0.018f, 4, 3, c);
@@ -888,7 +1179,10 @@ static void Game_Fire(Game* g, Weapon* w, Vector3 forward) {
     if (!(g->cheatInfAmmo && !g->net.active)) w->ammoInMag--;
     g->shots++;
     g->net.pendingShot = true; // clients/host peers see a muzzle event this tick
-    Audio_PlayShot(&g->audio, g->curWeapon, 0.96f + RandomFloat() * 0.08f);
+    int pellets = (g->curWeapon == 3) ? 8 : 1;
+    Audio_PlayShot(&g->audio, g->curWeapon,
+                   g->curWeapon == 3 ? 0.72f + RandomFloat() * 0.05f
+                                     : 0.96f + RandomFloat() * 0.08f);
 
     Vector3 dir = ShotDir(g, w, forward);
     Vector3 up = { 0, 1, 0 };
@@ -899,15 +1193,21 @@ static void Game_Fire(Game* g, Weapon* w, Vector3 forward) {
 
     // The bullet starts at the eye so the crosshair is truthful, but its
     // tracer is drawn from the weapon muzzle.
-    Game_SpawnProjectile(g, g->camera.position, muzzle, dir, g->curWeapon);
+    for (int i = 0; i < pellets; i++) {
+        if (i > 0) dir = ShotDir(g, w, forward);
+        Game_SpawnProjectile(g, g->camera.position, muzzle, dir, g->curWeapon);
+    }
 
     Color tc = (g->curWeapon == 2) ? (Color){ 140, 200, 255, 255 }
+             : (g->curWeapon == 3) ? (Color){ 255, 170, 90, 255 }
                                    : (Color){ 255, 220, 130, 255 };
     FX_AddTracer(g->tracers, MAX_TRACERS, muzzle,
                  Vector3Add(muzzle, Vector3Scale(dir, 0.45f)), tc);
     FX_SpawnMuzzleSmoke(g->particles, MAX_PARTICLES, muzzle, forward, 1);
     FX_SpawnCasing(g->particles, MAX_PARTICLES, muzzle, right);
-    g->trauma = fminf(1.0f, g->trauma + (g->curWeapon == 2 ? 0.22f : 0.06f));
+    g->trauma = fminf(1.0f, g->trauma +
+                      (g->curWeapon == 2 ? 0.22f
+                       : g->curWeapon == 3 ? 0.20f : 0.06f));
 
     if (!(g->cheatNoRecoil && !g->net.active)) {
         g->pitch += w->recoilPitch * RandRange(0.9f, 1.3f);
@@ -1095,6 +1395,7 @@ void Game_Update(Game* g, float dt) {
 
 
     g->gameTime += dt;
+    DayNight_Update(&g->dayNight, dt);
     g->trauma = fmaxf(0, g->trauma - dt * 1.6f);
     if (g->headshotBanner > 0) g->headshotBanner -= dt;
     if (g->headshotStreakTimer > 0) { g->headshotStreakTimer -= dt; if (g->headshotStreakTimer <= 0) g->headshotStreak = 0; }
@@ -1102,7 +1403,7 @@ void Game_Update(Game* g, float dt) {
     bool mpDead = g->net.active && g->net.localDead;
 
     if (!mpDead && !menuOpen) {
-    int keys[WEAPON_COUNT] = { KEY_ONE, KEY_TWO, KEY_THREE };
+    int keys[WEAPON_COUNT] = { KEY_ONE, KEY_TWO, KEY_THREE, KEY_FOUR };
     for (int k = 0; k < WEAPON_COUNT; k++) {
         if (IsKeyPressed(keys[k]) && g->curWeapon != k) {
             g->curWeapon = k; w = &g->weapons[k];
@@ -1113,7 +1414,7 @@ void Game_Update(Game* g, float dt) {
     }
     float wheel = GetMouseWheelMove();
     if (wheel != 0) {
-        int n = (g->curWeapon + (wheel > 0 ? 2 : 1)) % WEAPON_COUNT;
+        int n = (g->curWeapon + (wheel > 0 ? WEAPON_COUNT - 1 : 1)) % WEAPON_COUNT;
         g->curWeapon = n; w = &g->weapons[n];
         g->reloading = false; g->reloadTimer = 0;
         g->fireCd = 0.35f; g->switchTimer = 0.35f;
@@ -1278,6 +1579,9 @@ void Game_Update(Game* g, float dt) {
             }
         }
     }
+    // Destructible crates: pull simulated transforms back after the physics
+    // step, then handle flash decay / respawn.
+    Props_Update(g, dt);
 
     // ambient dust motes
     g->dustTimer -= dt;
@@ -1640,9 +1944,9 @@ static void SortBlockersNear(ShadowBlocker* b, int n, Vector3 p) {
     }
 }
 
-// Moving actors can contribute up to 96 pose-fitted boxes: local body 4,
-// 6 enemies x 4, 3 remote players x 4 and 8 ragdolls x 7.
-#define SHADOW_ACTOR_BLOCKERS 96
+// Moving actors can contribute up to 104 pose-fitted boxes: local body 4,
+// 6 enemies x 4, 3 remote players x 4, 8 crates x 1 and 8 ragdolls x 7.
+#define SHADOW_ACTOR_BLOCKERS 104
 
 static void AppendShadowBoxes(ShadowBlocker* out, int* outCount,
                               const Box* boxes, int count, int flags) {
@@ -1686,6 +1990,18 @@ static void GatherShadowBlockers(Game* g, ShadowBlocker* out, int* outCount) {
         sb.flags = SHADOW_BLOCKER_SUN;
         if (!g->set.pointLights || i >= g->lampCount)
             sb.flags |= SHADOW_BLOCKER_LAMP;
+        out[n++] = sb;
+    }
+
+    for (int i = 0; i < MAX_PROPS && n < SHADOW_MAX_BLOCKERS; i++) {
+        const Prop* p = &g->props[i];
+        if (!p->alive) continue;
+        BoundingBox bb = PropBox(p);
+        ShadowBlocker sb;
+        sb.box.center = Vector3Scale(Vector3Add(bb.min, bb.max), 0.5f);
+        sb.box.halfExtents = Vector3Scale(Vector3Subtract(bb.max, bb.min), 0.5f);
+        sb.box.color = (Color){ 0, 0, 0, 255 };
+        sb.flags = SHADOW_BLOCKER_SUN | SHADOW_BLOCKER_LAMP;
         out[n++] = sb;
     }
 
@@ -1804,6 +2120,8 @@ static void GatherLights(Game* g, PointLight* out, int* count) {
     if (!g->set.pointLights) return;
     int n = 0;
     Vector3 camPos = g->camera.position;
+    // Lamps read stronger after dusk; the sun/moon ambient drops instead.
+    float nightBoost = 1.0f + g->skyLight.night * 0.55f;
 
     // Map lights first. The lamp slot stays stable, so a dead or respawning
     // barrel can never shift a street lamp onto a different fixture.
@@ -1815,6 +2133,7 @@ static void GatherLights(Game* g, PointLight* out, int* count) {
         l.color = (b->health < BARREL_HEALTH * 0.5f)
                 ? (Vector3){ 2.10f, 0.55f, 0.22f }
                 : (Vector3){ 2.35f, 1.30f, 0.48f };
+        l.color = Vector3Scale(l.color, nightBoost);
         l.radius = 4.8f;
         out[n++] = l;
     }
@@ -1824,6 +2143,7 @@ static void GatherLights(Game* g, PointLight* out, int* count) {
         PointLight l;
         l.pos = (li < g->lampCount) ? g->lampPos[li] : g->world.streetLamps[i];
         l.color = (Vector3){ 1.35f, 1.52f, 2.10f }; // cool moonlight-white
+        l.color = Vector3Scale(l.color, nightBoost);
         l.radius = 10.5f;
         out[n++] = l;
     }
@@ -1834,6 +2154,7 @@ static void GatherLights(Game* g, PointLight* out, int* count) {
         l.pos = (li < g->lampCount) ? g->lampPos[li] : g->world.accentLamps[i];
         l.color = (i == 0) ? (Vector3){ 0.75f, 2.20f, 2.80f }  // cyan flood
                            : (Vector3){ 1.65f, 1.15f, 2.75f }; // violet flood
+        l.color = Vector3Scale(l.color, nightBoost);
         l.radius = (i == 0) ? 13.0f : 12.0f;
         out[n++] = l;
     }
@@ -1885,6 +2206,16 @@ void Game_Draw(Game* g) {
     Weapon* w = &g->weapons[g->curWeapon];
     bool scoped = w->hasScope && g->adsBlend > 0.7f;
 
+    // One sky/light evaluation per frame feeds the lit shader, the fog, the
+    // sky dome and the lamp boost, so all of them agree on the hour.
+    DayNight_Evaluate(&g->dayNight, &g->skyLight);
+    Shadow_SetSun(&g->shadow, g->skyLight.sunDir, g->skyLight.sunColor,
+                  g->skyLight.ambientSky, g->skyLight.ambientGround);
+    Color fogC = ColorLerp(g->skyLight.skyHorizon, g->skyLight.skyZenith, 0.35f);
+    g->shadow.fogColor = (Vector3){ (float)fogC.r / 255.0f,
+                                    (float)fogC.g / 255.0f,
+                                    (float)fogC.b / 255.0f };
+
     BeginDrawing();
     // NOTE: do NOT draw any fullscreen 2D quad here before BeginMode3D.
     // A pre-3D fullscreen gradient was found (via spin+screenshot bisection)
@@ -1925,8 +2256,16 @@ void Game_Draw(Game* g) {
     // drawn after the dome so it blends against it (drawing it before lets the
     // dome overwrite the glow), and every later lit draw still depth-tests
     // against it.
-    World_DrawSky(g->gameTime, g->camera.position, g->world.limit, g->shadow.sunDir);
-    World_DrawSun(g->camera.position, g->shadow.sunDir);
+    World_DrawSky(g->gameTime, g->camera.position, g->world.limit,
+                  g->skyLight.glowDir, g->skyLight.skyHorizon,
+                  g->skyLight.skyZenith, g->skyLight.starAlpha,
+                  g->skyLight.sunGlow);
+    if (g->skyLight.moon)
+        World_DrawSun(g->camera.position, g->skyLight.sunDir,
+                      (Color){ 180, 198, 232, 255 }, 0.45f);
+    else
+        World_DrawSun(g->camera.position, g->skyLight.sunDir,
+                      (Color){ 255, 236, 200, 255 }, g->skyLight.sunGlow);
     World_DrawGrid(&g->world);
     if (lit) {
         PointLight lights[SHADOW_MAX_LIGHTS];
@@ -1937,6 +2276,7 @@ void Game_Draw(Game* g) {
     }
     World_DrawLit(&g->world, g->gameTime, g->camera);
     DrawBarrels(g->barrels, MAX_BARRELS, g->gameTime, !shadowOn);
+    DrawProps(g, g->gameTime, !shadowOn);
     Pickup_Draw(g->pickups, MAX_PICKUPS, g->camera.position);
     Enemy_DrawAll(g->enemies, MAX_ENEMIES, g->player.position,
                   g->camera.position, camFwd, g->gameTime, !shadowOn,

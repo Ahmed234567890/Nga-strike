@@ -123,9 +123,9 @@ void UI_DrawHUD(const Player* player, const Weapon* w, const Weapon* weapons,
 
     // ---- weapon slot tabs (above the weapon panel) ----
     int pw = 328, ph = 138, px = sw - 20 - pw, py = sh - 42 - ph;
-    static const char* slotNames[WEAPON_COUNT] = { "1 PISTOL", "2 AKR", "3 SNIPER" };
-    static const char* slotClass[WEAPON_COUNT] = { "SIDEARM", "ASSAULT RIFLE", "MARKSMAN" };
-    int tabW = 102, tabH = 26, tabGap = 6;
+    static const char* slotNames[WEAPON_COUNT] = { "1 PISTOL", "2 AKR", "3 SNIPER", "4 SHOTGUN" };
+    static const char* slotClass[WEAPON_COUNT] = { "SIDEARM", "ASSAULT RIFLE", "MARKSMAN", "SHOTGUN" };
+    int tabW = 76, tabH = 26, tabGap = 6;
     int tabX0 = px + pw - (WEAPON_COUNT * tabW + (WEAPON_COUNT - 1) * tabGap);
     for (int i = 0; i < WEAPON_COUNT; i++) {
         int tx = tabX0 + i * (tabW + tabGap), ty = py - tabH - 6;
@@ -136,7 +136,7 @@ void UI_DrawHUD(const Player* player, const Weapon* w, const Weapon* weapons,
         DrawRectangleLines(tx, ty, tabW, tabH,
                            sel ? (Color){ 255, 196, 92, 230 } : (Color){ 58, 64, 76, 200 });
         Color tc = sel ? amber : dry ? (Color){ 105, 109, 120, 220 } : (Color){ 205, 210, 220, 235 };
-        DrawText(slotNames[i], tx + 8, ty + 7, 12, tc);
+        DrawText(slotNames[i], tx + 8, ty + 8, 10, tc);
         Color ammoDot = weapons[i].ammoInMag > 0 ? (Color){ 130, 205, 145, 235 }
                       : weapons[i].ammoReserve > 0 ? (Color){ 255, 196, 92, 235 }
                                                    : (Color){ 190, 80, 70, 235 };
@@ -188,8 +188,8 @@ void UI_DrawHUD(const Player* player, const Weapon* w, const Weapon* weapons,
 
     // ---- controls strip ----
     const char* hint = mp
-        ? "WASD MOVE  SHIFT SPRINT  SPACE JUMP  1/2/3 WEAPON  R RELOAD  RMB ADS  ESC MENU (LIVE)"
-        : "WASD MOVE  SHIFT SPRINT  SPACE JUMP  1/2/3 WEAPON  R RELOAD  RMB ADS  ESC MENU";
+        ? "WASD MOVE  SHIFT SPRINT  CTRL SLIDE  SPACE JUMP  1-4 WEAPON  R RELOAD  RMB ADS  ESC MENU (LIVE)"
+        : "WASD MOVE  SHIFT SPRINT  CTRL SLIDE  SPACE JUMP  1-4 WEAPON  R RELOAD  RMB ADS  ESC MENU";
     DrawText(hint, sw / 2 - MeasureText(hint, 12) / 2, sh - 24, 12,
              (Color){ 190, 195, 205, 120 });
 }
@@ -380,6 +380,7 @@ enum {
     SET_VIEWBOB, SET_SWAY, SET_SHAKE, SET_VIEWMODEL, SET_HITMARKER,
     SET_DMGNUM, SET_DMGIND, SET_BANNER, SET_VIGNETTE, SET_FLASH, SET_KILLFEED,
     SET_WORLD, SET_NEWMAP, SET_COPYSEED, SET_BOTCOUNT, SET_AI, SET_INFIGHT,
+    SET_DAYNIGHT, SET_TIMEOFDAY, SET_DAYLENGTH,
     SET_RESUME, SET_QUIT, SET_COUNT
 };
 
@@ -388,7 +389,7 @@ enum {
     SETTINGS_PAGE_MATCH, SETTINGS_PAGE_COUNT
 };
 
-static const int kSettingsPageItems[SETTINGS_PAGE_COUNT][16] = {
+static const int kSettingsPageItems[SETTINGS_PAGE_COUNT][20] = {
     { SET_RES, SET_FULL, SET_VSYNC, SET_FPSLIMIT, SET_MSAA, SET_SHADOW,
       SET_LAMPSHADOW, SET_LIGHTS, SET_FOG, SET_FOGDENSITY, SET_FOV,
       SET_EXPOSURE, SET_CONTRAST, SET_SATURATION, SET_CROSSHAIR, SET_FPSCOUNTER },
@@ -398,9 +399,9 @@ static const int kSettingsPageItems[SETTINGS_PAGE_COUNT][16] = {
       SET_VIEWBOB, SET_SWAY, SET_SHAKE, SET_VIEWMODEL, SET_HITMARKER,
       SET_DMGNUM, SET_DMGIND, SET_BANNER, SET_VIGNETTE, SET_FLASH, SET_KILLFEED },
     { SET_WORLD, SET_NEWMAP, SET_COPYSEED, SET_BOTCOUNT, SET_AI, SET_INFIGHT,
-      SET_RESUME, SET_QUIT },
+      SET_DAYNIGHT, SET_TIMEOFDAY, SET_DAYLENGTH, SET_RESUME, SET_QUIT },
 };
-static const int kSettingsPageCounts[SETTINGS_PAGE_COUNT] = { 16, 8, 16, 8 };
+static const int kSettingsPageCounts[SETTINGS_PAGE_COUNT] = { 16, 8, 16, 11 };
 static const char* kSettingsPageNames[SETTINGS_PAGE_COUNT] = {
     "VIDEO", "AUDIO", "GAMEPLAY", "MATCH"
 };
@@ -412,6 +413,8 @@ static const char* kFogDensityNames[3] = { "LIGHT", "NORMAL", "DENSE" };
 static const char* kCrosshairNames[4] = { "CROSS", "DOT", "CIRCLE", "OFF" };
 static const char* kModeNames[2] = { "HOLD", "TOGGLE" };
 static const char* kWorldNames[WORLD_MODE_COUNT] = { "CLASSIC", "RANDOM 100", "RANDOM 256" };
+static const int kDayLengths[4] = { 120, 300, 600, 1200 };
+static const char* kDayLengthNames[4] = { "2 MIN", "5 MIN", "10 MIN", "20 MIN" };
 
 static int SettingsFpsIndex(int value) {
     for (int i = 0; i < 6; i++) if (kFpsLimits[i] == value) return i;
@@ -490,6 +493,9 @@ static const char* SettingsLabel(int id) {
     case SET_BOTCOUNT: return "AI BOT COUNT";
     case SET_AI: return "AI ENEMIES";
     case SET_INFIGHT: return "BOTS FIGHT EACH OTHER";
+    case SET_DAYNIGHT: return "DAY/NIGHT CYCLE";
+    case SET_TIMEOFDAY: return "TIME OF DAY";
+    case SET_DAYLENGTH: return "DAY LENGTH";
     case SET_RESUME: return "RESUME";
     case SET_QUIT: return "QUIT";
     default: return "";
@@ -544,6 +550,9 @@ static const char* SettingsHelp(int id) {
     case SET_BOTCOUNT: return "Number of AI bots in the match. Host/solo authority.";
     case SET_AI: return "Bots spawn and respawn. OFF leaves an empty arena.";
     case SET_INFIGHT: return "Bots also target and damage each other.";
+    case SET_DAYNIGHT: return "Advance the sun across a full day. OFF freezes the clock.";
+    case SET_TIMEOFDAY: return "Start hour 0-23. Also the fixed time when the cycle is off.";
+    case SET_DAYLENGTH: return "Real minutes for one full 24 h day.";
     case SET_RESUME: return "Return to the game. ESC also closes the menu.";
     case SET_QUIT: return "Exit Nga-Strike. Settings are already persisted.";
     default: return "";
@@ -624,6 +633,21 @@ static void SettingsValue(const Game* g, int id, bool hostOnly, char* out, size_
     case SET_INFIGHT:
         snprintf(out, n, "%s", hostOnly ? "HOST" : (g->set.infighting ? "ON" : "OFF"));
         break;
+    case SET_DAYNIGHT:
+        snprintf(out, n, "%s", g->set.dayNight ? "ON" : "OFF");
+        break;
+    case SET_TIMEOFDAY: {
+        char clk[16];
+        DayNight_ClockString(&g->dayNight, clk, sizeof(clk));
+        snprintf(out, n, "%s", clk);
+        break;
+    }
+    case SET_DAYLENGTH: {
+        int idx = 1;
+        for (int i = 0; i < 4; i++) if (kDayLengths[i] == g->set.dayLength) idx = i;
+        snprintf(out, n, "%s", kDayLengthNames[idx]);
+        break;
+    }
     default: break;
     }
 }
@@ -693,7 +717,7 @@ void UI_DrawPauseMenu(bool* paused, bool* shouldQuit, Game* g) {
     float rightX = leftX + colW + 24.0f;
     float rowsY = panel.y + 152.0f;
 
-    Rectangle rows[16];
+    Rectangle rows[20];
     for (int i = 0; i < n; i++) {
         int col = i / perCol, row = i % perCol;
         rows[i] = (Rectangle){
@@ -958,6 +982,25 @@ void UI_DrawPauseMenu(bool* paused, bool* shouldQuit, Game* g) {
             g->set.killFeed = !g->set.killFeed;
             changed = true;
             break;
+        case SET_DAYNIGHT:
+            g->set.dayNight = !g->set.dayNight;
+            g->dayNight.cycle = g->set.dayNight;
+            changed = true;
+            break;
+        case SET_TIMEOFDAY:
+            g->set.timeOfDay = (g->set.timeOfDay + act + 24) % 24;
+            g->dayNight.hours = (float)g->set.timeOfDay;
+            changed = true;
+            break;
+        case SET_DAYLENGTH: {
+            int idx = 1;
+            for (int i = 0; i < 4; i++) if (kDayLengths[i] == g->set.dayLength) idx = i;
+            idx = (idx + act + 4) % 4;
+            g->set.dayLength = kDayLengths[idx];
+            g->dayNight.daySeconds = (float)g->set.dayLength;
+            changed = true;
+            break;
+        }
         case SET_WORLD:
             if (!hostOnly) {
                 g->nextWorldMode = (WorldMode)(((int)g->nextWorldMode + act +

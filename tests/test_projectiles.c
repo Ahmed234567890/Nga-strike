@@ -228,6 +228,90 @@ static void TestOneHitKill(void) {
     g.cheatOneHit = false;
 }
 
+// Destructible crate: bullets damage it, a lethal hit shatters it and starts
+// the respawn timer. Runs in both builds (the stub crate is static).
+static void TestPropShot(void) {
+    Game g;
+    ResetGame(&g);
+    g.camera.position = (Vector3){ 0.0f, 0.5f, 0.0f };
+    g.camera.target = (Vector3){ 0.0f, 0.5f, 10.0f };
+    Prop* p = &g.props[0];
+    p->alive = true;
+    p->home = (Vector3){ 0.0f, 0.5f, 10.0f };
+    p->position = p->home;
+    p->rotation = QuaternionIdentity();
+    p->half = (Vector3){ PROP_HALF, PROP_HALF, PROP_HALF };
+    p->health = p->maxHealth = PROP_HEALTH;
+    p->physId = -1;
+
+    FireAt(&g, (Vector3){ 0, 0, 1 }, 1);
+    StepProjectiles(&g, 240);
+    CHECK(p->health < PROP_HEALTH - 1.0f, "crate took bullet damage (%.1f)",
+          p->health);
+    CHECK(g.hitMarkerTimer > 0.0f, "crate hit shows a hit marker");
+
+    int scoreBefore = g.score;
+    Game_DamageProp(&g, 0, 1000.0f, p->position, (Vector3){ 0, 0, 1 });
+    CHECK(!p->alive, "crate shatters when health runs out");
+    CHECK(p->respawnTimer > 0.0f, "shattered crate schedules a respawn");
+    CHECK(g.score > scoreBefore, "crate destruction scores");
+    printf("test_projectiles: crate takes damage and shatters\n");
+}
+
+// Shotgun: one shell, eight independent pellets with a real spread cone.
+static void TestShotgunPelletSpread(void) {
+    Game g;
+    ResetGame(&g);
+    g.curWeapon = 3;
+    int before = g.weapons[3].ammoInMag;
+    Game_Fire(&g, &g.weapons[3], (Vector3){ 0, 0, 1 });
+    CHECK(g.weapons[3].ammoInMag == before - 1,
+          "shotgun consumes exactly one shell (%d -> %d)",
+          before, g.weapons[3].ammoInMag);
+    CHECK(ActiveProjectiles(&g) == 8, "shotgun fires 8 pellets, got %d",
+          ActiveProjectiles(&g));
+    int distinct = 0;
+    for (int i = 0; i < MAX_PROJECTILES; i++) {
+        if (!g.projectiles[i].active) continue;
+        Vector3 v = Vector3Normalize(g.projectiles[i].velocity);
+        for (int j = i + 1; j < MAX_PROJECTILES; j++) {
+            if (!g.projectiles[j].active) continue;
+            Vector3 o = Vector3Normalize(g.projectiles[j].velocity);
+            if (Vector3Distance(v, o) > 1e-4f) distinct++;
+        }
+    }
+    CHECK(distinct > 0, "shotgun pellets fan out instead of stacking");
+    StepProjectiles(&g, 240);
+    CHECK(ActiveProjectiles(&g) == 0, "all pellets resolve");
+    printf("test_projectiles: shotgun spends one shell for 8 spread pellets\n");
+}
+
+// Hazard crate: a lethal hit detonates instead of just shattering.
+static void TestExplosiveCrate(void) {
+    Game g;
+    ResetGame(&g);
+    FX_InitExplosions(g.explosions, MAX_EXPLOSIONS);
+    Prop* p = &g.props[2];
+    p->alive = true;
+    p->explosive = true;
+    p->home = p->position = (Vector3){ 0.0f, 0.5f, 12.0f };
+    p->half = (Vector3){ PROP_HALF, PROP_HALF, PROP_HALF };
+    p->maxHealth = PROP_HEALTH;
+    p->health = 1.0f;
+    p->physId = -1;
+    g.player.position = (Vector3){ 0.0f, 0.0f, 10.5f };
+    g.player.health = 100.0f;
+
+    Game_DamageProp(&g, 2, 50.0f, p->position, (Vector3){ 0, 0, 1 });
+    CHECK(!p->alive, "explosive crate dies");
+    int active = 0;
+    for (int i = 0; i < MAX_EXPLOSIONS; i++) if (g.explosions[i].active) active++;
+    CHECK(active > 0, "explosive crate spawns a blast");
+    CHECK(g.player.health < 100.0f, "blast hurts the nearby player (%.1f)",
+          g.player.health);
+    printf("test_projectiles: explosive crate detonates\n");
+}
+
 static void TestShadowGatherParts(void) {
     static Game g;
     memset(&g, 0, sizeof(g));
@@ -395,6 +479,9 @@ int main(void) {
     TestExplosionLifecycle();
     TestCheatState();
     TestOneHitKill();
+    TestPropShot();
+    TestShotgunPelletSpread();
+    TestExplosiveCrate();
     TestShadowGatherParts();
 #ifdef NGA_WITH_MUJOCO
     TestCorpseShot();

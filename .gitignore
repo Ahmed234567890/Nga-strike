@@ -13,6 +13,8 @@ tests/test_physworld
 tests/test_physworld_mj
 tests/test_projectiles
 tests/test_projectiles_mj
+tests/test_ai_simd
+tests/test_daynight
 tests/.check.ok
 tests/.check_mj.ok
 tests/.settings_test.cfg

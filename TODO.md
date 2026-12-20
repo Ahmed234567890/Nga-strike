@@ -401,7 +401,35 @@
 - [x] Updated includes and `build.ninja` for the new paths; all builds and
       both regression suites pass
 
+## Phase 12: Hardware, Physics and Atmosphere ✅ DONE (2026-12-20)
+- [x] Runtime CPU feature detection (`src/core/cpu.c`) with no dependency on a
+      native build: baseline binary, per-function AVX-512/AVX2 targets
+- [x] AVX-512 VNNI bot target scoring, AVX2 and scalar fallbacks, bit-exact
+      cross-path tests and `NGA_FORCE_SCALAR`
+- [x] MuJoCo free-body prop pool: destructible crates that bullets and blasts
+      can shove, topple, park and respawn
+- [x] Hazard crates that detonate and chain barrels/other crates
+- [x] Day/night cycle with sun arc, moon light, palette-driven sky/fog/ambient,
+      stars and night-boosted lamps; settings for cycle, hour and day length
+- [x] Path-sampled contact AO ray in the lit shader (HIGH/ULTRA)
+- [x] 8-pellet pump shotgun with its own viewmodel and HUD slot
+- [x] Momentum slide with camera dip and shadow silhouette crouch
+
 ## Open Items
+- [ ] **Props are not network-synchronised** — crate transforms/health live
+      locally on each peer (cosmetic only, no authority impact). A host-owned
+      prop snapshot or event stream would keep clients visually in sync
+- [ ] **No dedicated shotgun audio** — slot 4 reuses the AKR report pitched
+      down; add a real shotgun blast sample
+- [ ] **Bots do not treat crates as cover** — prop AABBs are excluded from the
+      AI collision/LOS set and the nav raster, so bots can path through them
+      (the player capsule still collides in the MuJoCo build)
+- [ ] **Lighting is path-sampled, not full path tracing** — direct sun with two
+      jittered soft-shadow rays plus one AO bounce. A denoised multi-bounce or
+      temporal GI pass is the next big step
+- [ ] **Day/night is cosmetic in multiplayer** — each peer advances its own
+      clock from the same start hour but at different frame times; a host-synced
+      hour in snapshots would make shadows identical on every screen
 - [ ] **Real-GPU validation of the visual settings** — brightness/contrast/
       saturation, fog density presets, lamp-shadow off and the new FPS cap were
       exercised under Xephyr/llvmpipe only. Measure the frame cost of ULTRA +

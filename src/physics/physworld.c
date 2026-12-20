@@ -20,14 +20,27 @@ typedef struct {
     int   geomId;
 } PhysChar;
 
+typedef struct {
+    int    qpos;       // free joint: 3 pos + 4 quat
+    int    dof;        // free joint: 3 linear + 3 angular
+    int    bodyId;
+    int    geomId;
+    Vector3 home;      // game-space centre
+    double pendingForce[3];
+    double pendingTorque[3];
+    bool   pending;
+} PhysProp;
+
 struct PhysWorld {
     mjModel* m;
     mjData*  d;
     int      playerSlots;
     int      enemySlots;
+    int      propCount;
     float    limit;
     PhysChar players[PHYS_MAX_PLAYERS];
     PhysChar enemies[PHYS_MAX_ENEMIES];
+    PhysProp props[PHYS_MAX_PROPS];
     double   accum;
 };
 
@@ -58,7 +71,8 @@ static void phys_write_char(FILE* f, char kind, int slot) {
 }
 
 static bool phys_write_model(FILE* f, const WorldMap* world,
-                             int players, int enemies) {
+                             int players, int enemies,
+                             const Vector3* propHomes, int propCount) {
     fputs("<mujoco model=\"nga_live\">\n", f);
     fputs("  <compiler angle=\"radian\"/>\n", f);
     fprintf(f,
@@ -87,6 +101,25 @@ static bool phys_write_model(FILE* f, const WorldMap* world,
 
     for (int s = 0; s < players; s++) phys_write_char(f, 'p', s);
     for (int s = 0; s < enemies; s++) phys_write_char(f, 'e', s);
+
+    // Dynamic props: free bodies so bullets, explosions and the player capsule
+    // can shove and topple them. contype 8 / conaffinity 7 collides with the
+    // world (1), players (2), enemies (4) and other props (8).
+    for (int r = 0; r < propCount; r++) {
+        Vector3 h = propHomes[r];
+        phys_indent(f, 2);
+        fprintf(f, "<body name=\"r%d\" pos=\"%.4f %.4f %.4f\">\n",
+                r, (double)h.x, -(double)h.z, (double)h.y);
+        phys_indent(f, 3);
+        fprintf(f, "<freejoint name=\"r%dj\"/>\n", r);
+        phys_indent(f, 3);
+        fprintf(f,
+                "<geom name=\"r%dg\" type=\"box\" size=\"0.5 0.5 0.5\" "
+                "mass=\"28\" contype=\"8\" conaffinity=\"7\" group=\"4\" "
+                "friction=\"0.85 0.005 0.0001\"/>\n", r);
+        phys_indent(f, 2);
+        fputs("</body>\n", f);
+    }
 
     fputs("  </worldbody>\n", f);
     fputs("</mujoco>\n", f);
@@ -137,6 +170,26 @@ static bool phys_load_ids(PhysWorld* pw) {
         c->geomId = mj_name2id(pw->m, mjOBJ_GEOM, name);
         if (c->bodyId < 0 || c->geomId < 0) {
             TraceLog(LOG_WARNING, "PHYS: missing body/geom for enemy %d", s);
+            return false;
+        }
+    }
+    for (int r = 0; r < pw->propCount; r++) {
+        char name[64];
+        PhysProp* p = &pw->props[r];
+        snprintf(name, sizeof(name), "r%dj", r);
+        int jid = mj_name2id(pw->m, mjOBJ_JOINT, name);
+        if (jid < 0) {
+            TraceLog(LOG_WARNING, "PHYS: missing prop joint %s", name);
+            return false;
+        }
+        p->qpos = pw->m->jnt_qposadr[jid];
+        p->dof = pw->m->jnt_dofadr[jid];
+        snprintf(name, sizeof(name), "r%d", r);
+        p->bodyId = mj_name2id(pw->m, mjOBJ_BODY, name);
+        snprintf(name, sizeof(name), "r%dg", r);
+        p->geomId = mj_name2id(pw->m, mjOBJ_GEOM, name);
+        if (p->bodyId < 0 || p->geomId < 0) {
+            TraceLog(LOG_WARNING, "PHYS: missing body/geom for prop %d", r);
             return false;
         }
     }
@@ -256,6 +309,11 @@ PhysWorld* Phys_Create(const WorldMap* world, int playerSlots, int enemySlots) {
     pw->enemySlots = enemySlots;
     pw->limit = world->limit > 0.0f ? world->limit : MAP_LIMIT;
 
+    Vector3 propHomes[PHYS_MAX_PROPS];
+    int propCount = World_GatherPropSpots(world, propHomes, PHYS_MAX_PROPS);
+    pw->propCount = propCount;
+    for (int r = 0; r < propCount; r++) pw->props[r].home = propHomes[r];
+
     char path[256];
     snprintf(path, sizeof(path), "/tmp/nga_live_%p.xml", (void*)pw);
     FILE* f = fopen(path, "w");
@@ -264,7 +322,7 @@ PhysWorld* Phys_Create(const WorldMap* world, int playerSlots, int enemySlots) {
         free(pw);
         return NULL;
     }
-    phys_write_model(f, world, playerSlots, enemySlots);
+    phys_write_model(f, world, playerSlots, enemySlots, propHomes, propCount);
     fclose(f);
 
     char err[1024] = { 0 };
@@ -286,9 +344,10 @@ PhysWorld* Phys_Create(const WorldMap* world, int playerSlots, int enemySlots) {
     phys_park_all(pw);
     mj_forward(pw->m, pw->d);
     TraceLog(LOG_INFO,
-             "PHYS: live model loaded (%d players, %d enemies, %d boxes, "
-             "nq=%d nv=%d)",
-             playerSlots, enemySlots, world->boxCount, pw->m->nq, pw->m->nv);
+             "PHYS: live model loaded (%d players, %d enemies, %d props, "
+             "%d boxes, nq=%d nv=%d)",
+             playerSlots, enemySlots, propCount, world->boxCount,
+             pw->m->nq, pw->m->nv);
     return pw;
 }
 
@@ -383,7 +442,26 @@ void Phys_Update(PhysWorld* pw, float dt) {
                 phys_park_char(pw, &pw->enemies[s], 1, s);
         }
 
+        for (int r = 0; r < pw->propCount; r++) {
+            PhysProp* p = &pw->props[r];
+            if (!p->pending) continue;
+            for (int k = 0; k < 3; k++) {
+                pw->d->xfrc_applied[6 * p->bodyId + k] = p->pendingForce[k];
+                pw->d->xfrc_applied[6 * p->bodyId + 3 + k] = p->pendingTorque[k];
+            }
+        }
+
         mj_step(pw->m, pw->d);
+
+        for (int r = 0; r < pw->propCount; r++) {
+            PhysProp* p = &pw->props[r];
+            if (!p->pending) continue;
+            for (int k = 0; k < 6; k++)
+                pw->d->xfrc_applied[6 * p->bodyId + k] = 0.0;
+            p->pendingForce[0] = p->pendingForce[1] = p->pendingForce[2] = 0.0;
+            p->pendingTorque[0] = p->pendingTorque[1] = p->pendingTorque[2] = 0.0;
+            p->pending = false;
+        }
 
         for (int s = 0; s < pw->playerSlots; s++) {
             PhysChar* c = &pw->players[s];
@@ -499,6 +577,84 @@ float Phys_RaycastPlayers(const PhysWorld* pw, Ray ray, float maxDist,
     return (float)dist;
 }
 
+int Phys_PropCount(const PhysWorld* pw) {
+    return pw ? pw->propCount : 0;
+}
+
+bool Phys_GetProp(const PhysWorld* pw, int id, Vector3* pos, Quaternion* rot,
+                  Vector3* linVel) {
+    if (!pw || id < 0 || id >= pw->propCount) return false;
+    const PhysProp* p = &pw->props[id];
+    const double* q = &pw->d->qpos[p->qpos];
+    if (q[2] > 500.0) return false; // parked (destroyed, waiting to respawn)
+    if (pos) *pos = (Vector3){ (float)q[0], (float)q[2], (float)-q[1] };
+    if (rot) {
+        // MuJoCo quat is (w,x,y,z), raylib is (x,y,z,w); the y-up frame swap
+        // maps (x,y,z) -> (x,z,-y).
+        *rot = (Quaternion){ (float)q[4], (float)q[6], (float)-q[5], (float)q[3] };
+    }
+    if (linVel) {
+        const double* v = &pw->d->qvel[p->dof];
+        *linVel = (Vector3){ (float)v[0], (float)v[2], (float)-v[1] };
+    }
+    return true;
+}
+
+void Phys_SetPropPose(PhysWorld* pw, int id, Vector3 pos, Quaternion rot) {
+    if (!pw || id < 0 || id >= pw->propCount) return;
+    PhysProp* p = &pw->props[id];
+    double* q = &pw->d->qpos[p->qpos];
+    q[0] = pos.x;
+    q[1] = -pos.z;
+    q[2] = pos.y;
+    q[3] = rot.w;
+    q[4] = rot.x;
+    q[5] = -rot.z;
+    q[6] = rot.y;
+    for (int k = 0; k < 6; k++) pw->d->qvel[p->dof + k] = 0.0;
+    p->pending = false;
+    for (int k = 0; k < 6; k++) pw->d->xfrc_applied[6 * p->bodyId + k] = 0.0;
+    mj_forward(pw->m, pw->d);
+}
+
+void Phys_ApplyPropImpulse(PhysWorld* pw, int id, Vector3 impulse, Vector3 point) {
+    if (!pw || id < 0 || id >= pw->propCount) return;
+    PhysProp* p = &pw->props[id];
+    if (pw->d->qpos[p->qpos + 2] > 500.0) return;
+    double step = pw->m->opt.timestep;
+    if (step <= 0.0) step = PHYS_TIMESTEP;
+    double f[3] = { impulse.x, -impulse.z, impulse.y };
+    const double* com = &pw->d->xipos[3 * p->bodyId];
+    double pt[3] = { point.x, -point.z, point.y };
+    double r[3] = { pt[0] - com[0], pt[1] - com[1], pt[2] - com[2] };
+    double tq[3] = {
+        r[1] * f[2] - r[2] * f[1],
+        r[2] * f[0] - r[0] * f[2],
+        r[0] * f[1] - r[1] * f[0],
+    };
+    // xfrc_applied is a force for the next step; impulse / timestep reproduces
+    // the requested momentum change exactly once.
+    for (int k = 0; k < 3; k++) {
+        p->pendingForce[k] += f[k] / step;
+        p->pendingTorque[k] += tq[k] / step;
+    }
+    p->pending = true;
+}
+
+void Phys_ParkProp(PhysWorld* pw, int id) {
+    if (!pw || id < 0 || id >= pw->propCount) return;
+    PhysProp* p = &pw->props[id];
+    double* q = &pw->d->qpos[p->qpos];
+    q[0] = 0.0;
+    q[1] = 0.0;
+    q[2] = 1000.0 + (double)id * 3.0;
+    q[3] = 1.0;
+    q[4] = q[5] = q[6] = 0.0;
+    for (int k = 0; k < 6; k++) pw->d->qvel[p->dof + k] = 0.0;
+    p->pending = false;
+    for (int k = 0; k < 6; k++) pw->d->xfrc_applied[6 * p->bodyId + k] = 0.0;
+}
+
 #else  // !NGA_WITH_MUJOCO
 
 struct PhysWorld { int unused; };
@@ -533,5 +689,18 @@ float Phys_RaycastPlayers(const PhysWorld* pw, Ray ray, float maxDist,
     (void)outNormal;
     return -1.0f;
 }
+int Phys_PropCount(const PhysWorld* pw) { (void)pw; return 0; }
+bool Phys_GetProp(const PhysWorld* pw, int id, Vector3* pos, Quaternion* rot,
+                  Vector3* linVel) {
+    (void)pw; (void)id; (void)pos; (void)rot; (void)linVel;
+    return false;
+}
+void Phys_SetPropPose(PhysWorld* pw, int id, Vector3 pos, Quaternion rot) {
+    (void)pw; (void)id; (void)pos; (void)rot;
+}
+void Phys_ApplyPropImpulse(PhysWorld* pw, int id, Vector3 impulse, Vector3 point) {
+    (void)pw; (void)id; (void)impulse; (void)point;
+}
+void Phys_ParkProp(PhysWorld* pw, int id) { (void)pw; (void)id; }
 
 #endif  // NGA_WITH_MUJOCO

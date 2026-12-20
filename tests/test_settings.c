@@ -45,6 +45,8 @@ static void TestDefaults(void) {
     CHECK(s.aiEnabled && !s.infighting, "default ai/infighting");
     CHECK(s.worldMode == WORLD_CLASSIC, "default world %d", s.worldMode);
     CHECK(s.worldSeed == 1u, "default seed %u", s.worldSeed);
+    CHECK(s.dayNight && s.timeOfDay == 14 && s.dayLength == 300,
+          "default day/night %d %d %d", s.dayNight, s.timeOfDay, s.dayLength);
     CHECK(s.fpsLimit == 0 && s.msaa && s.lampShadows,
           "default fps/msaa/lamp shadows");
     CHECK(s.fogDensity == 1 && s.exposure == 100 && s.contrast == 100 &&
@@ -79,6 +81,9 @@ static void TestRoundTrip(void) {
     in.infighting = true;
     in.worldMode = WORLD_RANDOM_256;
     in.worldSeed = 4000000000u;
+    in.dayNight = false;
+    in.timeOfDay = 21;
+    in.dayLength = 600;
     in.fpsLimit = 144;
     in.msaa = false;
     in.lampShadows = false;
@@ -133,6 +138,9 @@ static void TestRoundTrip(void) {
     CHECK(out.worldMode == in.worldMode, "world round-trip");
     CHECK(out.worldSeed == in.worldSeed, "seed round-trip %u vs %u",
           out.worldSeed, in.worldSeed);
+    CHECK(out.dayNight == in.dayNight && out.timeOfDay == in.timeOfDay &&
+          out.dayLength == in.dayLength, "day/night round-trip %d %d %d",
+          out.dayNight, out.timeOfDay, out.dayLength);
     CHECK(out.fpsLimit == in.fpsLimit, "fps limit round-trip");
     CHECK(out.msaa == in.msaa, "msaa round-trip");
     CHECK(out.lampShadows == in.lampShadows, "lamp shadows round-trip");
@@ -193,6 +201,8 @@ static void TestSanitize(void) {
               "infighting 1\n"
               "world 7\n"
               "worldseed 0\n"
+              "timeofday 99\n"
+              "daylength 7\n"
               "fpslimit 59\n"
               "fogdensity 9\n"
               "exposure 10\n"
@@ -226,6 +236,8 @@ static void TestSanitize(void) {
           s.worldMode);
     CHECK(s.worldSeed == 1u, "seed 0 must sanitise to 1, got %u",
           s.worldSeed);
+    CHECK(s.timeOfDay == 14 && s.dayLength == 300,
+          "bad day/night values must reset, got %d/%d", s.timeOfDay, s.dayLength);
     CHECK(s.fpsLimit == 0, "bad fps limit must reset, got %d", s.fpsLimit);
     CHECK(s.fogDensity == 1, "fog density must clamp, got %d", s.fogDensity);
     CHECK(s.exposure == 80 && s.contrast == 120 && s.saturation == 80,

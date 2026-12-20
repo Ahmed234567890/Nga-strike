@@ -19,6 +19,7 @@ typedef struct PhysWorld PhysWorld;
 
 #define PHYS_MAX_PLAYERS 4
 #define PHYS_MAX_ENEMIES 6
+#define PHYS_MAX_PROPS   8
 #define PHYS_RADIUS      0.38f
 #define PHYS_HALF        0.57f
 // Distance from the capsule centre to the feet.
@@ -61,5 +62,19 @@ bool Phys_GetPlayer(const PhysWorld* pw, int slot, Vector3* feet,
 // the player slot, outPoint/outNormal are game-space. Used by projectiles.
 float Phys_RaycastPlayers(const PhysWorld* pw, Ray ray, float maxDist,
                           int* outSlot, Vector3* outPoint, Vector3* outNormal);
+
+// ---- Dynamic props -------------------------------------------------------
+// Destructible crates are free rigid bodies in the same MuJoCo model. The
+// dependency-free build reports zero props and the queries are no-ops, so the
+// gameplay layer can always call them.
+int  Phys_PropCount(const PhysWorld* pw);
+bool Phys_GetProp(const PhysWorld* pw, int id, Vector3* pos, Quaternion* rot,
+                  Vector3* linVel);
+void Phys_SetPropPose(PhysWorld* pw, int id, Vector3 pos, Quaternion rot);
+// Impulse in kg*m/s at a world-space point: punched crates slide, spin and
+// topple instead of teleporting.
+void Phys_ApplyPropImpulse(PhysWorld* pw, int id, Vector3 impulse, Vector3 point);
+// Remove a destroyed prop from the simulation (it respawns via SetPropPose).
+void Phys_ParkProp(PhysWorld* pw, int id);
 
 #endif

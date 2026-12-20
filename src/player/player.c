@@ -9,6 +9,11 @@ void Player_Init(Player* p) {
     p->health = PLAYER_MAX_HEALTH;
     p->spawnProtect = 0.0f;
     p->speedMul = 1.0f;
+    p->sliding = false;
+    p->slideTimer = 0.0f;
+    p->slideCooldown = 0.0f;
+    p->slideDir = (Vector3){ 0, 0, 1 };
+    p->eyeOffset = 0.0f;
 }
 
 void Player_Respawn(Player* p) {
@@ -19,6 +24,10 @@ void Player_Respawn(Player* p) {
     p->health = PLAYER_MAX_HEALTH;
     p->spawnProtect = 2.0f;
     p->speedMul = 1.0f;
+    p->sliding = false;
+    p->slideTimer = 0.0f;
+    p->slideCooldown = 0.0f;
+    p->eyeOffset = 0.0f;
 }
 
 void Player_Jump(Player* p) {
@@ -52,11 +61,45 @@ void Player_Update(Player* p, const Box* boxes, int boxCount, float mapLimit, fl
     bool hasInput = Vector3Length(wish) > 0.001f;
     if (hasInput) wish = Vector3Normalize(wish);
 
+    // --- slide -----------------------------------------------------------
+    // Ctrl while moving on the ground drops the camera and locks the travel
+    // direction for a short burst. It ends early on jump, ADS, airborne or
+    // timeout, then a small cooldown prevents slide-spam.
+    if (p->slideCooldown > 0.0f) p->slideCooldown -= dt;
+    bool ctrl = inputEnabled &&
+        (IsKeyPressed(KEY_LEFT_CONTROL) || IsKeyPressed(KEY_RIGHT_CONTROL));
+    if (!p->sliding && ctrl && p->grounded && !ads && p->slideCooldown <= 0.0f) {
+        float spd = sqrtf(p->velocity.x * p->velocity.x +
+                          p->velocity.z * p->velocity.z);
+        if (hasInput || spd > PLAYER_WALK_SPEED * 0.7f) {
+            Vector3 dir = hasInput ? wish
+                                   : (Vector3){ sinf(yaw), 0.0f, cosf(yaw) };
+            p->sliding = true;
+            p->slideTimer = PLAYER_SLIDE_TIME;
+            p->slideDir = Vector3Normalize(dir);
+        }
+    }
+    if (p->sliding) {
+        p->slideTimer -= dt;
+        if (p->slideTimer <= 0.0f || !p->grounded || ads) {
+            p->sliding = false;
+            p->slideCooldown = 0.45f;
+        }
+    }
+
     // sprint only pushing forward, grounded, not aiming
     bool sprinting = sprintWant && hasInput && !ads && p->grounded &&
                      Vector3DotProduct(wish, flatForward) > 0.35f;
+    if (p->sliding) sprinting = false;
     float maxSpeed = ads ? PLAYER_ADS_SPEED
                          : (sprinting ? PLAYER_SPRINT_SPEED : PLAYER_WALK_SPEED);
+    if (p->sliding) {
+        // Momentum bleeds off over the slide instead of cutting abruptly.
+        float k = ClampF(p->slideTimer / PLAYER_SLIDE_TIME, 0.0f, 1.0f);
+        maxSpeed = PLAYER_SLIDE_SPEED * (0.55f + 0.45f * k);
+        wish = p->slideDir;
+        hasInput = true;
+    }
     float mul = (p->speedMul > 0.05f) ? p->speedMul : 1.0f;
     maxSpeed *= mul;
 
@@ -70,6 +113,10 @@ void Player_Update(Player* p, const Box* boxes, int boxCount, float mapLimit, fl
             Phys_TeleportPlayer(phys, 0, p->position, yaw);
             p->velocity = (Vector3){ 0, 0, 0 };
             p->grounded = false;
+        }
+        if (p->jumpRequested && p->sliding) {
+            p->sliding = false;
+            p->slideCooldown = 0.35f;
         }
         Phys_SetPlayerInput(phys, 0, wish, maxSpeed, sprinting,
                             p->jumpRequested, inputEnabled);
@@ -85,6 +132,10 @@ void Player_Update(Player* p, const Box* boxes, int boxCount, float mapLimit, fl
         // auto step-up. Kept as the dependency-free fallback.
         if (p->jumpRequested) {
             if (p->grounded) {
+                if (p->sliding) {
+                    p->sliding = false;
+                    p->slideCooldown = 0.35f;
+                }
                 p->velocity.y = JUMP_SPEED;
                 p->grounded = false;
             }
@@ -95,7 +146,7 @@ void Player_Update(Player* p, const Box* boxes, int boxCount, float mapLimit, fl
         // air velocity is preserved (momentum) with only gentle steering.
         Vector2 vel = { p->velocity.x, p->velocity.z };
         if (p->grounded) {
-            float rate = hasInput ? 7.5f : 6.0f;
+            float rate = p->sliding ? 2.0f : (hasInput ? 7.5f : 6.0f);
             float f = 1.0f - expf(-rate * dt);
             vel.x += (wish.x * maxSpeed - vel.x) * f;
             vel.y += (wish.z * maxSpeed - vel.y) * f;
@@ -188,9 +239,13 @@ void Player_Update(Player* p, const Box* boxes, int boxCount, float mapLimit, fl
     float hSpeed = sqrtf(p->velocity.x * p->velocity.x + p->velocity.z * p->velocity.z);
     bool moving = hSpeed > 0.6f;
 
+    // Slide camera dip: fast down, slightly slower recovery.
+    float eyeTarget = p->sliding ? -0.58f : 0.0f;
+    p->eyeOffset += (eyeTarget - p->eyeOffset) * (1.0f - expf(-13.0f * dt));
+
     // head-bob values for viewmodel (phase scales with real speed)
     Vector2 bob = { 0, 0 };
-    if (moving && p->grounded) {
+    if (moving && p->grounded && !p->sliding) {
         *bobTime += dt * hSpeed;
         float amp = 0.0055f + 0.0035f * ClampF((hSpeed - PLAYER_WALK_SPEED) / 4.4f, 0.0f, 1.0f);
         bob.x = sinf(*bobTime * 1.0f) * amp;
@@ -226,11 +281,12 @@ static Box PlayerYawBox(Vector3 origin, float yaw, float lx, float ly, float lz,
 int Player_GatherShadowBoxes(const Player* p, float yaw, Box* out, int max) {
     if (!p || !out || max <= 0 || p->health <= 0.0f) return 0;
     Vector3 feet = p->position;
+    float dip = ClampF(p->eyeOffset, -0.7f, 0.0f) * 0.85f; // slide crouch
     int n = 0;
     if (n < max) out[n++] = PlayerYawBox(feet, yaw, -0.15f, 0.43f, 0.0f, 0.105f, 0.43f, 0.12f);
     if (n < max) out[n++] = PlayerYawBox(feet, yaw,  0.15f, 0.43f, 0.0f, 0.105f, 0.43f, 0.12f);
-    if (n < max) out[n++] = PlayerYawBox(feet, yaw,  0.00f, 1.24f, 0.0f, 0.275f, 0.37f, 0.17f);
-    if (n < max) out[n++] = PlayerYawBox(feet, yaw,  0.00f, 1.78f, 0.0f, 0.15f, 0.15f, 0.14f);
+    if (n < max) out[n++] = PlayerYawBox(feet, yaw,  0.00f, 1.24f + dip, 0.0f, 0.275f, 0.37f, 0.17f);
+    if (n < max) out[n++] = PlayerYawBox(feet, yaw,  0.00f, 1.78f + dip, 0.0f, 0.15f, 0.15f, 0.14f);
     return n;
 }
 

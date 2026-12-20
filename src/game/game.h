@@ -4,6 +4,7 @@
 #include "common.h"
 #include "core/audio.h"
 #include "world/world.h"
+#include "world/daynight.h"
 #include "render/shadows.h"
 #include "core/settings.h"
 #include "net/net.h"
@@ -19,6 +20,7 @@ typedef struct {
     uint32_t worldEpoch;
     Enemy enemies[MAX_ENEMIES];
     Barrel barrels[MAX_BARRELS];
+    Prop props[MAX_PROPS];
     Pickup pickups[MAX_PICKUPS];
     DamageIndicator dmgInds[MAX_DAMAGE_INDICATORS];
     DamageNumber dmgNums[MAX_DAMAGE_NUMBERS];
@@ -80,6 +82,8 @@ typedef struct {
     float sens;
     float masterVol;
     Settings set;
+    DayNight dayNight;            // sun position / cycle clock
+    DayNightLighting skyLight;    // evaluated once per frame for draw + lamps
     float landDip;   // viewmodel dip on landing
     // v3.1: static lamp positions cached at bake time (dynamic actor shadows
     // re-select the two nearest of these every frame) + explosion blast light

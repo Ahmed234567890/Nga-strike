@@ -31,7 +31,7 @@
 #define ENEMY_MELEE_DMG      12.0f
 #define ENEMY_MELEE_CD       1.0f
 #define HITMARKER_TIME       0.32f
-#define WEAPON_COUNT         3
+#define WEAPON_COUNT         4
 #define MAX_ENEMIES          6
 
 #define MAX_PICKUPS          20
@@ -63,6 +63,10 @@
 #define BARREL_DAMAGE         170.0f
 #define BARREL_BLAST          8.0f
 #define BARREL_RESPAWN_TIME   18.0f
+#define MAX_PROPS             8
+#define PROP_HALF             0.50f
+#define PROP_HEALTH           80.0f
+#define PROP_RESPAWN_TIME     22.0f
 
 typedef struct {
     Vector3 position;   // feet
@@ -72,6 +76,13 @@ typedef struct {
     float   health;
     float   spawnProtect; // seconds of damage immunity after (re)spawn
     float   speedMul;     // cheat/runtime move multiplier (1.0 = normal)
+    // Slide: a short low-camera burst started with Ctrl while moving on the
+    // ground. eyeOffset is fed to PlayerEyePos and the shadow silhouette.
+    bool    sliding;
+    float   slideTimer;
+    float   slideCooldown;
+    Vector3 slideDir;
+    float   eyeOffset;
 } Player;
 
 typedef struct {
@@ -225,6 +236,24 @@ typedef struct {
     float   respawnTimer;
     float   flash;
 } Barrel;
+
+// Destructible wooden crate. In the MuJoCo build the transform is simulated by
+// a free rigid body (physId >= 0); otherwise the crate is static but still
+// shatters from bullets and blasts.
+typedef struct {
+    Vector3    position;
+    Vector3    home;
+    Quaternion rotation;
+    Vector3    half;
+    Vector3    velocity;
+    float      health;
+    float      maxHealth;
+    bool       alive;
+    float      respawnTimer;
+    float      flash;
+    bool       explosive;   // red hazard crate: detonates when destroyed
+    int        physId;
+} Prop;
 
 typedef struct {
     Vector3 position;
@@ -398,7 +427,9 @@ static inline Vector3 EnemyEyePos(const Enemy* e) {
     return (Vector3){ e->position.x, e->position.y + 0.55f, e->position.z };
 }
 static inline Vector3 PlayerEyePos(const Player* p) {
-    return (Vector3){ p->position.x, p->position.y + PLAYER_EYE_HEIGHT, p->position.z };
+    return (Vector3){ p->position.x,
+                      p->position.y + PLAYER_EYE_HEIGHT + p->eyeOffset,
+                      p->position.z };
 }
 
 #endif // COMMON_H

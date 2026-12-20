@@ -72,6 +72,9 @@ void Audio_Init(Audio* a) {
     a->shotSounds[0] = a->shot;
     a->shotSounds[1] = SoundLoaded(a->shotAKR) ? a->shotAKR : a->shot;
     a->shotSounds[2] = SoundLoaded(a->shotSniper) ? a->shotSniper : a->shot;
+    // No dedicated shotgun asset yet: the AKR report pitched down in
+    // Game_Fire reads as a heavy pump blast.
+    a->shotSounds[3] = SoundLoaded(a->shotAKR) ? a->shotAKR : a->shot;
     Audio_SetVolumes(a);
 }
 

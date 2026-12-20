@@ -1,4 +1,5 @@
 #include "ai/enemy.h"
+#include "ai/ai_simd.h"
 #include "render/damage_fx.h"
 #include "world/world.h"
 #include "player/player.h"
@@ -485,23 +486,70 @@ void Enemy_UpdateAll(Enemy* enemies, int count, int activeCount,
         // With infighting on, one stub per living bot also competes; a bot
         // skips its own entry so it can never shoot itself.
         int tbest = 0;
-        float tbestScore = 1e30f;
         {
             Vector3 ee = EnemyEyePos(e);
             float seer = EnemyGunRange(e->gun) + 6.0f;
             if (e->alertTimer > 0) seer += 10.0f;
             if (e->role == ROLE_MARKSMAN) seer += 4.0f;
-            for (int k = 0; k < targetCount; k++) {
+            // Target choice is a tiny integer dot product per candidate, scored
+            // in one AVX-512 VNNI (or AVX2 / scalar) batch. Features are
+            // unsigned bytes, weights signed; see src/ai/ai_simd.h.
+            static const int8_t kTargetWeights[3][AI_SIMD_FEATURES] = {
+                // assault: balanced - visible, in-cone, close, finish wounded
+                { -2, 100, 20, 8, -6, -10, 0, 0 },
+                // rusher: closes hard, values a target in front over distance
+                { -3, 100, 30, 4, -2, -6, 0, 0 },
+                // marksman: long lanes, prefers visible and wounded targets
+                { -1, 110, 10, 12, -4, -14, 0, 0 },
+            };
+            int roleIdx = e->role == ROLE_RUSHER ? 1 : (e->role == ROLE_MARKSMAN ? 2 : 0);
+            uint8_t feats[AI_SIMD_MAX_TARGETS][AI_SIMD_FEATURES];
+            int32_t scores[AI_SIMD_MAX_TARGETS];
+            int slotOf[AI_SIMD_MAX_TARGETS];
+            float d2Of[AI_SIMD_MAX_TARGETS];
+            int fc = 0;
+            for (int k = 0; k < targetCount && fc < AI_SIMD_MAX_TARGETS; k++) {
                 const EnemyTarget* t = &targets[k];
                 if (t->enemyId == i) continue; // never target self
                 if (t->player->health <= 0) continue;
-                float d = Vector3DistanceSqr(e->position, t->player->position);
-                float score = d;
-                if (targetCount > 1 && (!e->alive || d > seer * seer ||
-                    !World_LOS(ee, t->eye, boxes, boxCount)))
-                    score += 400.0f; // unseen targets lose to visible ones
-                if (score < tbestScore) { tbestScore = score; tbest = k; }
+                Vector3 tp = t->player->position;
+                float dx = tp.x - e->position.x;
+                float dz = tp.z - e->position.z;
+                float d2 = dx * dx + dz * dz;
+                float d = sqrtf(d2);
+                bool seen = true;
+                if (targetCount > 1)
+                    seen = e->alive && d2 <= seer * seer &&
+                           World_LOS(ee, t->eye, boxes, boxCount);
+                float want = atan2f(dx, dz);
+                float df = want - e->facing;
+                while (df > PI) df -= 2 * PI;
+                while (df < -PI) df += 2 * PI;
+                bool inCone = fabsf(df) < ((e->alertTimer > 0 || d < 7.0f) ? PI : 1.15f);
+                float hp = ClampF(t->player->health / 100.0f, 0.0f, 1.0f);
+                feats[fc][0] = (uint8_t)ClampF(d * 4.0f, 0.0f, 255.0f); // 0.25 m buckets
+                feats[fc][1] = seen ? 255 : 0;
+                feats[fc][2] = inCone ? 255 : 0;
+                feats[fc][3] = (uint8_t)((1.0f - hp) * 255.0f);         // wounded prey
+                feats[fc][4] = t->moving ? 255 : 0;
+                feats[fc][5] = t->airborne ? 255 : 0;
+                feats[fc][6] = 0;
+                feats[fc][7] = 0;
+                slotOf[fc] = k;
+                d2Of[fc] = d2;
+                fc++;
             }
+            AI_ScoreTargets(feats, fc, kTargetWeights[roleIdx], scores);
+            int bestSlot = -1;
+            int32_t bestScore = 0;
+            for (int j = 0; j < fc; j++) {
+                if (bestSlot < 0 || scores[j] > bestScore ||
+                    (scores[j] == bestScore && d2Of[j] < d2Of[bestSlot])) {
+                    bestSlot = j;
+                    bestScore = scores[j];
+                }
+            }
+            if (bestSlot >= 0) tbest = slotOf[bestSlot];
         }
         const EnemyTarget* tgt = &targets[tbest];
         Player* player = tgt->player;          // this enemy's chosen opponent
