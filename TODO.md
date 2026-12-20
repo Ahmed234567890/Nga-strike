@@ -418,6 +418,8 @@
       1/3x3/5x5 PCF with contact-hardening radius
 - [x] Two-stage recoil spring, slide viewmodel/legs pose, curled fingers with
       trigger pull
+- [x] Full-length post-shot animation, two-joint finger curl, enemy knee gait,
+      melee lunge and flinch twist
 - [x] 8-pellet pump shotgun with its own viewmodel and HUD slot
 - [x] Momentum slide with camera dip and shadow silhouette crouch
 

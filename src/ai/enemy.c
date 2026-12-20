@@ -1023,8 +1023,9 @@ static void Enemy_DrawSimple(const Enemy* e, int index, bool fakeBlobs, float ti
     rlPushMatrix();
     rlTranslatef(e->position.x, e->position.y, e->position.z);
     rlRotatef(e->facing * RAD2DEG, 0, 1, 0);
-    DrawCubeV((Vector3){ -0.14f, -0.58f, 0 }, (Vector3){ 0.20f, 0.60f, 0.22f }, pantCol);
-    DrawCubeV((Vector3){  0.14f, -0.58f, 0 }, (Vector3){ 0.20f, 0.60f, 0.22f }, pantCol);
+    float legSwing = sinf(e->walkPhase) * 0.13f;
+    DrawCubeV((Vector3){ -0.14f, -0.58f, legSwing }, (Vector3){ 0.20f, 0.60f, 0.22f }, pantCol);
+    DrawCubeV((Vector3){  0.14f, -0.58f, -legSwing }, (Vector3){ 0.20f, 0.60f, 0.22f }, pantCol);
     DrawCubeV((Vector3){ 0, 0.18f, 0 }, (Vector3){ 0.54f, 0.68f, 0.34f }, bodyCol);
     DrawCubeV((Vector3){ 0, 0.68f, 0 }, (Vector3){ 0.30f, 0.30f, 0.28f }, skinCol);
     DrawCubeV((Vector3){ 0, 0.86f, 0 }, (Vector3){ 0.36f, 0.12f, 0.34f },
@@ -1123,7 +1124,9 @@ void Enemy_DrawAll(const Enemy* enemies, int count, Vector3 playerPos,
 
         float angle = e->facing * RAD2DEG;
         float flinchLean = (e->flinchTimer > 0) ? (e->flinchTimer / 0.16f) * -0.12f : 0;
-        float windLean = winding ? 0.18f : 0;
+        // Melee telegraph: rock back, then drive forward as the strike lands.
+        float windPhase = winding ? ClampF(1.0f - e->windupTimer / 0.32f, 0.0f, 1.0f) : 0.0f;
+        float windLean = winding ? (-0.10f + 0.26f * windPhase * windPhase) : 0.0f;
         float crouch = (e->state == E_COVER) ? 0.18f
                      : ((e->role == ROLE_MARKSMAN && aiming) ? 0.10f : 0);
         // strafe roll: lean the body into sidestep movement (deg, about local z)
@@ -1146,20 +1149,33 @@ void Enemy_DrawAll(const Enemy* enemies, int count, Vector3 playerPos,
         rlRotatef(rollLean, 0, 0, 1);
         rlTranslatef(0, 0, flinchLean + windLean * 0.3f);
 
-        float legSwing = sinf(e->walkPhase) * 0.17f;
-        if (winding) legSwing *= 0.3f;
         float bob = sinf(e->walkPhase * 2.0f) * 0.02f;
+        float stride = (e->state == E_STRAFE || e->state == E_CHASE) ? 1.0f : 0.45f;
 
-        // legs
-        DrawCubeV((Vector3){ -0.14f, -0.55f, legSwing }, (Vector3){ 0.20f, 0.58f, 0.22f }, pantCol);
-        DrawCubeV((Vector3){  0.14f, -0.55f, -legSwing }, (Vector3){ 0.20f, 0.58f, 0.22f }, pantCol);
-        DrawCubeV((Vector3){ -0.14f, -0.87f, 0.04f + legSwing }, (Vector3){ 0.22f, 0.10f, 0.32f }, darkCol);
-        DrawCubeV((Vector3){  0.14f, -0.87f, 0.04f - legSwing }, (Vector3){ 0.22f, 0.10f, 0.32f }, darkCol);
+        // legs: thigh + shin + boot, with a knee that folds on the back swing
+        float swing = sinf(e->walkPhase) * 0.22f * stride;
+        for (int side = -1; side <= 1; side += 2) {
+            float sw = swing * (float)side;
+            float bend = fmaxf(0.0f, sinf(e->walkPhase +
+                          (side > 0 ? PI : 0.0f))) * 0.16f * stride;
+            DrawCubeV((Vector3){ 0.14f * (float)side, -0.42f, sw * 0.6f },
+                      (Vector3){ 0.20f, 0.38f, 0.22f }, pantCol);
+            DrawCubeV((Vector3){ 0.14f * (float)side, -0.71f, sw - bend },
+                      (Vector3){ 0.185f, 0.30f, 0.205f },
+                      hurt ? WHITE : (Color){ 30, 33, 41, 255 });
+            DrawCubeV((Vector3){ 0.14f * (float)side, -0.87f,
+                                 0.04f + sw - bend },
+                      (Vector3){ 0.22f, 0.10f, 0.32f }, darkCol);
+        }
 
         // upper body (bobs with the gait, leans forward while aiming)
         rlPushMatrix();
         rlTranslatef(0, bob, 0);
-        rlRotatef(3.0f * e->aimBlend, 1, 0, 0);
+        rlRotatef(-sinf(e->walkPhase) * 3.0f, 0, 1, 0); // shoulder counter-sway
+        rlRotatef(3.0f * e->aimBlend + (winding ? (-12.0f + 26.0f * windPhase * windPhase) : 0.0f),
+                  1, 0, 0);
+        if (e->flinchTimer > 0)
+            rlRotatef((e->flinchTimer / 0.16f) * 7.0f * e->strafeDir, 0, 0, 1);
         // torso (vest for elite)
         DrawCubeV((Vector3){ 0, 0.20f, 0 }, (Vector3){ 0.54f, 0.66f, 0.34f }, bodyCol);
         DrawCubeWiresV((Vector3){ 0, 0.20f, 0 }, (Vector3){ 0.54f, 0.66f, 0.34f }, darkCol);

@@ -138,32 +138,46 @@ typedef struct {
 
 static void DrawHandSpec(const HandSpec* h) {
     Part(h->palm, h->palmSize, C_SKIN);
-    // knuckle ridge and the four wrapped fingers
+    // Heel of the palm: a darker, slightly narrower block gives the hand a
+    // wrist end instead of reading as one floating cube.
+    Part(Vector3Add(h->palm, (Vector3){ 0, -h->palmSize.y * 0.42f,
+                                        -h->palmSize.z * 0.10f }),
+         (Vector3){ h->palmSize.x * 0.84f, h->palmSize.y * 0.28f,
+                    h->palmSize.z * 0.80f }, C_SKIN_DARK);
+    // knuckle ridge across the back of the hand
+    Part(Vector3Add(h->palm, (Vector3){ 0, h->palmSize.y * 0.34f,
+                                        h->palmSize.z * 0.30f }),
+         (Vector3){ h->palmSize.x * 0.92f, h->palmSize.y * 0.18f,
+                    h->palmSize.z * 0.24f }, C_SKIN_LIT);
+
+    // Four fingers, each curling over two joints. The index finger takes the
+    // trigger pull on top of the grip curl.
     for (int i = 0; i < h->fingers; i++) {
         Vector3 base = Vector3Add(h->knuckle, Vector3Scale(h->stackStep, (float)i));
-        Vector3 mid  = Vector3Add(base, h->seg1);
         float curl = h->curl;
-        if (i == 0) curl = ClampF(curl + h->triggerPull, 0.0f, 1.4f);
-        Vector3 seg2 = h->seg2;
-        if (curl > 0.001f) {
-            // Bend the distal segment around the knuckle: fingers wrap the
-            // grip (or pull the trigger) instead of staying rigid sticks.
-            float a = curl * 1.15f;
-            seg2 = (Vector3){ h->seg2.x,
-                              h->seg2.y * cosf(a) - h->seg2.z * sinf(a),
-                              h->seg2.y * sinf(a) + h->seg2.z * cosf(a) };
-        }
-        Vector3 tip = Vector3Add(mid, seg2);
-        Part(Vector3Add(base, (Vector3){ 0, 0, 0.004f }),
-             (Vector3){ h->fingerTh * 1.15f, h->fingerTh * 1.05f, h->fingerTh * 1.05f }, C_SKIN_LIT);
+        if (i == 0) curl = ClampF(curl + h->triggerPull, 0.0f, 1.6f);
+        float a1 = curl * 0.55f;
+        float a2 = curl * 1.05f;
+        Vector3 s1 = { h->seg1.x,
+                       h->seg1.y * cosf(a1) - h->seg1.z * sinf(a1),
+                       h->seg1.y * sinf(a1) + h->seg1.z * cosf(a1) };
+        Vector3 mid = Vector3Add(base, s1);
+        Vector3 s2 = { h->seg2.x,
+                       h->seg2.y * cosf(a2) - h->seg2.z * sinf(a2),
+                       h->seg2.y * sinf(a2) + h->seg2.z * cosf(a2) };
+        Vector3 tip = Vector3Add(mid, s2);
+
+        Part(base, (Vector3){ h->fingerTh * 1.18f, h->fingerTh * 1.12f,
+                              h->fingerTh * 1.18f }, C_SKIN_LIT);
         DrawLimbBlocky(base, mid, h->fingerTh, C_SKIN);
-        // dark crease at the middle knuckle reads as a joint at this scale
-        Part(mid, (Vector3){ h->fingerTh * 1.02f, h->fingerTh * 0.55f,
+        Part(mid, (Vector3){ h->fingerTh * 1.02f, h->fingerTh * 0.72f,
                              h->fingerTh * 1.02f }, C_SKIN_DARK);
         DrawLimbBlocky(mid, tip, h->fingerTh * 0.86f, C_SKIN_DARK);
-        Part(tip, (Vector3){ h->fingerTh * 0.92f, h->fingerTh * 0.92f, h->fingerTh * 0.92f }, C_SKIN);
+        Part(tip, (Vector3){ h->fingerTh * 0.92f, h->fingerTh * 0.92f,
+                             h->fingerTh * 0.92f }, C_SKIN);
         Part(Vector3Add(tip, (Vector3){ 0, h->fingerTh * 0.42f, 0 }),
-             (Vector3){ h->fingerTh * 0.46f, h->fingerTh * 0.10f, h->fingerTh * 0.52f }, C_NAIL);
+             (Vector3){ h->fingerTh * 0.46f, h->fingerTh * 0.10f,
+                        h->fingerTh * 0.52f }, C_NAIL);
     }
     // thumb, bent at the middle
     Vector3 thumbMid = Vector3Lerp(h->thumbA, h->thumbB, 0.55f);
@@ -1033,6 +1047,7 @@ void Weapon_DrawViewmodel(int index, Vector3 off, float muzzleTimer, float reloa
     // swing the muzzle outboard while sprinting so the gun reads in profile
     // instead of pointing its buttpad at the camera
     rlRotatef(26.0f * sprintBlend, 0, 1, 0);
+    rlRotatef(-18.0f * switchT, 0, 1, 0); // new weapon swings in from the side
     rlTranslatef(0, 0.22f, -0.05f);
 
     if (index == 0) DrawPistolModel(muzzleTimer, reloadT, shotAge, emptyReload);

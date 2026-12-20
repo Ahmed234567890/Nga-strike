@@ -186,6 +186,26 @@ Documentation rules live in [`AGENTS.md`](AGENTS.md).
   compile clean; viewmodel renders for the AKR and shotgun were inspected
   offscreen; `ninja check` and `ninja check-mj` pass.
 
+### Animation fixes and polish
+
+- **Post-shot animation was cut short.** `shotAge` was forced to "idle" as
+  soon as `fireCd` reached zero, so the AKR shell ejection, bolt kick and the
+  shotgun pump vanished after one fire interval. It now keeps running from the
+  negative cooldown up to 1.2 s, letting every cycle finish before the next
+  shot resets it.
+- **Hands:** the palm gained a darker heel and a lit knuckle ridge, fingers now
+  curl over two joints (proximal and distal) instead of one, and the index
+  finger takes the trigger pull on top of the grip curl.
+- **Enemy gait:** legs are split into thigh, shin and boot with a knee that
+  folds on the back swing; the upper body counter-sways with the stride; the
+  melee telegraph rocks back and then lunges forward as the strike lands; hit
+  flinches add a torso twist. The distant simple model also swings its legs.
+- **Weapon switch:** the incoming gun now swings in from the side (yaw) on top
+  of the existing rise-from-below animation.
+- **Verification:** `ninja nga_strike`, `nga_strike_debug`, `nga_strike_mj`
+  compile clean; reload/shot/ADS viewmodel frames were rendered offscreen and
+  inspected; `ninja check` and `ninja check-mj` pass.
+
 ### Session verification
 
 - `ninja`, `ninja nga_strike_debug`, `ninja nga_strike_mj`, `ninja check` and

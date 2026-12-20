@@ -2324,8 +2324,11 @@ void Game_Draw(Game* g) {
             EndMode3D();
             BeginMode3D(g->viewCam);
             // shotAge drives per-shot viewmodel animation (sniper bolt cycle)
-            float shotAge = (g->fireCd > 0.0f) ? (w->fireRate - g->fireCd) : 999.0f;
-            if (shotAge < 0.0f) shotAge = 999.0f;
+            // Let the post-shot animation run past the fire cooldown: fireCd
+            // keeps decreasing below zero, so the shell, bolt and pump cycles
+            // finish instead of being cut off when the next round is ready.
+            float shotAge = w->fireRate - g->fireCd;
+            if (shotAge < 0.0f || shotAge > 1.2f) shotAge = 999.0f;
             float switchT = ClampF(g->switchTimer / 0.35f, 0.0f, 1.0f);
             if (g->set.viewmodel)
                 Weapon_DrawViewmodel(g->curWeapon, voff, g->muzzleTimer, reloadT,
