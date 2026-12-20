@@ -310,6 +310,7 @@ void Player_DrawLegs(const Player* p, float yaw, float bobTime, float speed,
     float hs = speed;
     float amp = grounded ? ClampF(0.14f + hs * 0.048f, 0.10f, 0.78f) : 0.0f;
     float swingScale = grounded ? ClampF(hs / PLAYER_WALK_SPEED, 0.0f, 1.55f) : 0.0f;
+    float slide = ClampF(-p->eyeOffset / 0.58f, 0.0f, 1.0f);
 
     rlPushMatrix();
     rlTranslatef(p->position.x, p->position.y, p->position.z);
@@ -322,8 +323,13 @@ void Player_DrawLegs(const Player* p, float yaw, float bobTime, float speed,
         } else {
             swing = sinf(bobTime + (leg == 0 ? PI : 0.0f)) * amp * swingScale;
         }
+        if (slide > 0.01f) {
+            // Slide: hips drop, lead leg shoots forward, trailing leg tucks.
+            float pose = (leg == 0) ? -1.15f : 0.55f;
+            swing = swing * (1.0f - slide) + pose * slide;
+        }
         rlPushMatrix();
-        rlTranslatef(sideX, 0.94f, 0.0f);            // hip joint
+        rlTranslatef(sideX, 0.94f - 0.32f * slide, 0.0f); // hip joint
         rlRotatef(swing * RAD2DEG, 1, 0, 0);
         // hip/pelvis mass + thigh
         DrawCubeV((Vector3){ 0, -0.02f, 0 }, (Vector3){ 0.225f, 0.14f, 0.24f }, strap);

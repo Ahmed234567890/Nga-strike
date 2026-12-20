@@ -2240,7 +2240,7 @@ void Game_Draw(Game* g) {
         // map. This is independent of the ray quality cap: LOW still gets a
         // full (PCF-filtered) sun shadow, while the BVH below is only used by
         // lamp rays and contact AO.
-        Shadow_RenderSunMap(&g->shadow, g->camera.position, blockers, nb);
+        Shadow_RenderSunMap(&g->shadow, g->camera, blockers, nb);
         // Quality caps use the nearest-first order from the gather: the BVH
         // then contains exactly the boxes the old shader loop would test.
         int cap = g->shadow.quality == SHADOW_QUAL_LOW ? 16 :
@@ -2331,7 +2331,8 @@ void Game_Draw(Game* g) {
                 Weapon_DrawViewmodel(g->curWeapon, voff, g->muzzleTimer, reloadT,
                                      g->reloading && g->reloadEmpty, g->adsBlend,
                                      g->gameTime, g->sprintBlend, moveRoll,
-                                     shotAge, switchT);
+                                     shotAge, switchT,
+                                     ClampF(-g->player.eyeOffset / 0.58f, 0.0f, 1.0f));
             EndMode3D();
             EndTextureMode();
             rlSetClipPlanes(0.08, 400.0);

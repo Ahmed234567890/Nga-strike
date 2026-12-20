@@ -193,21 +193,33 @@ static const char* kLitFS =
 "}\n"
 "float sunVisibility(vec3 hp, vec3 n, float camDist) {\n"
 "  if (sunShadowOn > 0.5) {\n"
-"    // GPU shadow map: project into light clip space and run 3x3 PCF.\n"
+"    // GPU shadow map: project into light clip space and filter with PCF.\n"
 "    vec4 lp = sunMatrix*vec4(hp + n*0.05, 1.0);\n"
 "    vec3 sc = lp.xyz/lp.w*0.5 + 0.5;\n"
 "    if (sc.x < 0.002 || sc.x > 0.998 || sc.y < 0.002 ||\n"
 "        sc.y > 0.998 || sc.z > 1.0) return 1.0;\n"
 "    vec2 texel = 1.0/vec2(textureSize(sunShadowTex, 0));\n"
+"    // Slope-scaled bias: grazing ground under a low sun needs more offset\n"
+"    // than a wall facing the light.\n"
+"    float bias = 0.0010 + 0.0018*(1.0 - max(dot(n, sunDir), 0.0));\n"
+"    if (shadowQuality <= 1) {\n"
+"      return (sc.z - bias > texture(sunShadowTex, sc.xy).r) ? 0.0 : 1.0;\n"
+"    }\n"
+"    // Contact hardening: the penumbra widens with distance from the viewer.\n"
+"    float radius = 1.0 + clamp(camDist/45.0, 0.0, 1.0)*1.6;\n"
+"    int taps = (shadowQuality >= 3) ? 2 : 1;\n"
 "    float sum = 0.0;\n"
-"    for (int y = -1; y <= 1; y++) {\n"
-"      for (int x = -1; x <= 1; x++) {\n"
-"        float d = texture(sunShadowTex,\n"
-"                          sc.xy + vec2(float(x), float(y))*texel).r;\n"
-"        sum += (sc.z - 0.0016 > d) ? 0.0 : 1.0;\n"
+"    float wsum = 0.0;\n"
+"    for (int y = -taps; y <= taps; y++) {\n"
+"      for (int x = -taps; x <= taps; x++) {\n"
+"        vec2 off = vec2(float(x), float(y))*texel*radius;\n"
+"        float d = texture(sunShadowTex, sc.xy + off).r;\n"
+"        float w = 1.0/(1.0 + 0.35*float(x*x + y*y));\n"
+"        sum += ((sc.z - bias > d) ? 0.0 : 1.0)*w;\n"
+"        wsum += w;\n"
 "      }\n"
 "    }\n"
-"    return sum/9.0;\n"
+"    return sum/max(wsum, 0.001);\n"
 "  }\n"
 "  vec3 tax = sunTax;\n"
 "  vec3 tax2 = sunTax2;\n"
@@ -253,6 +265,11 @@ static const char* kLitFS =
 "  if (shadowOn > 0.5 && ndlSun > 0.003)\n"
 "    sh = sunVisibility(vWorldPos, N, camDist);\n"
 "  vec3 amb = mix(ambientGround, ambientSky, saturate(N.y*0.5 + 0.5));\n"
+"  // Deep sun shadows: shadowed ambient is darkened and cooled, while lamp\n"
+"  // light added below still fills the space. The mix is what makes shadows\n"
+"  // read as strong and deep without crushing the scene to black.\n"
+"  vec3 shadowAmb = amb*vec3(0.58, 0.68, 0.90);\n"
+"  amb = mix(shadowAmb, amb, sh);\n"
 "  float wallness = 1.0 - abs(N.y);\n"
 "  float baseAO = 1.0 - smoothstep(0.0, 1.9, vWorldPos.y);\n"
 "  amb *= 1.0 - 0.22*wallness*baseAO;\n"
@@ -873,20 +890,72 @@ void Shadow_SetBlockers(ShadowMap* s, const ShadowBlocker* blockers, int count) 
     s->bvhNodes = nodes;
 }
 
-void Shadow_RenderSunMap(ShadowMap* s, Vector3 camPos,
+void Shadow_RenderSunMap(ShadowMap* s, Camera3D cam,
                          const ShadowBlocker* blockers, int count) {
     if (!s || !s->sunAvailable || !blockers || count <= 0) return;
     if (count > SHADOW_MAX_BLOCKERS) count = SHADOW_MAX_BLOCKERS;
 
-    // Build the light's orthographic view around the camera. The radius
-    // covers the near half of the map; distant geometry fades out of the map
-    // and stays lit rather than popping into a shadow.
-    float radius = (s->worldLimit > 80.0f) ? 85.0f : 55.0f;
-    Vector3 up = (fabsf(s->sunDir.y) > 0.98f) ? (Vector3){ 0, 0, 1 }
-                                             : (Vector3){ 0, 1, 0 };
-    Vector3 eye = Vector3Add(camPos, Vector3Scale(s->sunDir, 120.0f));
-    Matrix view = MatrixLookAt(eye, camPos, up);
-    Matrix proj = MatrixOrtho(-radius, radius, -radius, radius, 1.0f, 260.0f);
+    // Fit the light's orthographic box to the camera frustum. A fixed box
+    // wasted most of the 2048 texture when looking down a street; this keeps
+    // texel density roughly constant and adapts to FOV/aspect/world size.
+    float farD = (s->worldLimit > 80.0f) ? 90.0f : 55.0f;
+    float nearD = 0.5f;
+    float aspect = (GetScreenHeight() > 0)
+        ? (float)GetScreenWidth() / (float)GetScreenHeight() : 1.0f;
+    Vector3 fwd = Vector3Subtract(cam.target, cam.position);
+    if (Vector3LengthSqr(fwd) < 1e-6f) fwd = (Vector3){ 0, 0, -1 };
+    fwd = Vector3Normalize(fwd);
+    Vector3 right = Vector3CrossProduct(fwd, cam.up);
+    if (Vector3LengthSqr(right) < 1e-6f) right = (Vector3){ 1, 0, 0 };
+    right = Vector3Normalize(right);
+    Vector3 up = Vector3CrossProduct(right, fwd);
+    Vector3 corners[8];
+    int ci = 0;
+    for (int f = 0; f < 2; f++) {
+        float d = f ? farD : nearD;
+        float hh = d * tanf(cam.fovy * 0.5f * DEG2RAD);
+        float hw = hh * aspect;
+        Vector3 c = Vector3Add(cam.position, Vector3Scale(fwd, d));
+        corners[ci++] = Vector3Add(c, Vector3Add(Vector3Scale(right,  hw), Vector3Scale(up,  hh)));
+        corners[ci++] = Vector3Add(c, Vector3Add(Vector3Scale(right, -hw), Vector3Scale(up,  hh)));
+        corners[ci++] = Vector3Add(c, Vector3Add(Vector3Scale(right,  hw), Vector3Scale(up, -hh)));
+        corners[ci++] = Vector3Add(c, Vector3Add(Vector3Scale(right, -hw), Vector3Scale(up, -hh)));
+    }
+    Vector3 center = Vector3Add(cam.position, Vector3Scale(fwd, farD * 0.5f));
+    Vector3 upHint = (fabsf(s->sunDir.y) > 0.98f) ? (Vector3){ 0, 0, 1 }
+                                                 : (Vector3){ 0, 1, 0 };
+    Matrix view = MatrixLookAt(Vector3Add(center, Vector3Scale(s->sunDir, 160.0f)),
+                               center, upHint);
+
+    float minX = 1e9f, maxX = -1e9f, minY = 1e9f, maxY = -1e9f;
+    float minZ = 1e9f, maxZ = -1e9f;
+    for (int i = 0; i < 8; i++) {
+        Vector3 q = corners[i];
+        float x = view.m0*q.x + view.m4*q.y + view.m8*q.z + view.m12;
+        float y = view.m1*q.x + view.m5*q.y + view.m9*q.z + view.m13;
+        float z = view.m2*q.x + view.m6*q.y + view.m10*q.z + view.m14;
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+        if (z < minZ) minZ = z;
+        if (z > maxZ) maxZ = z;
+    }
+    // Casters between the light and the visible frustum (up to 100 m back)
+    // must still be inside the depth range.
+    minZ -= 100.0f;
+    maxZ += 10.0f;
+    float cx = (minX + maxX) * 0.5f;
+    float cy = (minY + maxY) * 0.5f;
+    float half = fmaxf(maxX - minX, maxY - minY) * 0.5f;
+    if (half < 8.0f) half = 8.0f;
+    // Snap the centre to whole texels to stop shadow shimmer while moving.
+    float texel = (2.0f * half) / (float)SHADOW_SUNMAP_SIZE;
+    cx = floorf(cx / texel) * texel;
+    cy = floorf(cy / texel) * texel;
+    half = ceilf(half / texel) * texel;
+    Matrix proj = MatrixOrtho(cx - half, cx + half, cy - half, cy + half,
+                              -maxZ, -minZ);
     s->sunVP = MatrixMultiply(view, proj);
 
     rlDrawRenderBatchActive();

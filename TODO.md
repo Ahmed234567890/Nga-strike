@@ -414,6 +414,10 @@
 - [x] Path-sampled contact AO ray in the lit shader (HIGH/ULTRA)
 - [x] GPU-rasterised 2048² sun shadow map with 3x3 PCF; lamp shadows and AO
       stay ray-traced
+- [x] View-fitted, texel-snapped sun cascade, deep shadow ambient, adaptive
+      1/3x3/5x5 PCF with contact-hardening radius
+- [x] Two-stage recoil spring, slide viewmodel/legs pose, curled fingers with
+      trigger pull
 - [x] 8-pellet pump shotgun with its own viewmodel and HUD slot
 - [x] Momentum slide with camera dip and shadow silhouette crouch
 

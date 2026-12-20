@@ -146,6 +146,46 @@ Documentation rules live in [`AGENTS.md`](AGENTS.md).
   ammo and spawns exactly eight spread pellets that all resolve. Viewmodel
   renders for slots 2 and 4 were inspected offscreen.
 
+### Stronger, view-fitted, dynamic sun shadows
+
+- **The sun shadow map now follows the view.** The orthographic light box is
+  fitted to the eight corners of the camera frustum in light space and its
+  centre snapped to whole shadow texels. That removes most of the wasted
+  texture area of the fixed ±55 m (±85 m) box, roughly doubles effective texel
+  density, adapts automatically to FOV/aspect/world size and stops shimmering
+  while walking or turning. Casters up to 100 m toward the light stay inside
+  the depth range.
+- **Deep shadows:** where the sun is occluded the ambient term is darkened and
+  cooled (`amb * vec3(0.58, 0.68, 0.90)`), then lamp light is added on top.
+  Shadowed faces read dark and blue like the earlier renderer, but the effect
+  is per-pixel and updates every frame instead of being baked/static.
+- **Adaptive PCF:** one tap on LOW, 3x3 on HIGH, 5x5 on ULTRA with a weighted
+  kernel, a penumbra radius that grows with camera distance (contact hardening)
+  and a slope-scaled depth bias. The full shadow map is still rasterised at
+  every quality, so LOW keeps complete sun shadows.
+- **Still fully real-time:** the map is cleared and re-rasterised every frame
+  from the current blocker list, so the moving sun (day/night), actors,
+  ragdolls and shoved crates all update their shadows immediately.
+- **Verification:** offscreen captures at 08:00 and 14:00 show deep, directional
+  barrier/building shadows with soft edges; LOW quality keeps the map with AO
+  off. `ninja check` and `ninja check-mj` pass.
+
+### Weapon feel, slide pose and hands
+
+- **Two-stage recoil spring:** a sharp exponential punch plus a slower settle
+  now drives muzzle climb, a lateral kick and a small backward push, instead
+  of one linear decay. Heavier weapons (shotgun, then pistol) kick harder.
+- **Slide pose:** the viewmodel drops, cants and pitches with the smooth slide
+  blend (derived from the camera eye offset), and the first-person legs drop
+  their hips, extend the lead leg and tuck the trailing one.
+- **Hands:** fingers now wrap their grip through a curl parameter, the index
+  finger pulls with the trigger cycle, and each middle knuckle gets a dark
+  joint crease. Support hands wrap the fore-end, magazine or shotgun pump;
+  nails and wrist/cuff/sleeve shaping are unchanged.
+- **Verification:** `ninja nga_strike`, `nga_strike_debug` and `nga_strike_mj`
+  compile clean; viewmodel renders for the AKR and shotgun were inspected
+  offscreen; `ninja check` and `ninja check-mj` pass.
+
 ### Session verification
 
 - `ninja`, `ninja nga_strike_debug`, `ninja nga_strike_mj`, `ninja check` and

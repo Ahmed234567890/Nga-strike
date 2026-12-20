@@ -132,6 +132,8 @@ typedef struct {
     Vector3 anchor;
     float   fingerTh;
     float   armTh;
+    float   curl;        // 0 straight .. 1 wrapped around the grip
+    float   triggerPull; // extra curl on the index finger (0..1)
 } HandSpec;
 
 static void DrawHandSpec(const HandSpec* h) {
@@ -140,10 +142,24 @@ static void DrawHandSpec(const HandSpec* h) {
     for (int i = 0; i < h->fingers; i++) {
         Vector3 base = Vector3Add(h->knuckle, Vector3Scale(h->stackStep, (float)i));
         Vector3 mid  = Vector3Add(base, h->seg1);
-        Vector3 tip  = Vector3Add(mid, h->seg2);
+        float curl = h->curl;
+        if (i == 0) curl = ClampF(curl + h->triggerPull, 0.0f, 1.4f);
+        Vector3 seg2 = h->seg2;
+        if (curl > 0.001f) {
+            // Bend the distal segment around the knuckle: fingers wrap the
+            // grip (or pull the trigger) instead of staying rigid sticks.
+            float a = curl * 1.15f;
+            seg2 = (Vector3){ h->seg2.x,
+                              h->seg2.y * cosf(a) - h->seg2.z * sinf(a),
+                              h->seg2.y * sinf(a) + h->seg2.z * cosf(a) };
+        }
+        Vector3 tip = Vector3Add(mid, seg2);
         Part(Vector3Add(base, (Vector3){ 0, 0, 0.004f }),
              (Vector3){ h->fingerTh * 1.15f, h->fingerTh * 1.05f, h->fingerTh * 1.05f }, C_SKIN_LIT);
         DrawLimbBlocky(base, mid, h->fingerTh, C_SKIN);
+        // dark crease at the middle knuckle reads as a joint at this scale
+        Part(mid, (Vector3){ h->fingerTh * 1.02f, h->fingerTh * 0.55f,
+                             h->fingerTh * 1.02f }, C_SKIN_DARK);
         DrawLimbBlocky(mid, tip, h->fingerTh * 0.86f, C_SKIN_DARK);
         Part(tip, (Vector3){ h->fingerTh * 0.92f, h->fingerTh * 0.92f, h->fingerTh * 0.92f }, C_SKIN);
         Part(Vector3Add(tip, (Vector3){ 0, h->fingerTh * 0.42f, 0 }),
@@ -459,7 +475,8 @@ static void DrawPistolModel(float muzzleTimer, float reloadT, float shotAge,
         .seg1 = { -0.006f, -0.004f, -0.072f }, .seg2 = { -0.042f, -0.006f, -0.018f },
         .thumbA = { 0.024f, -0.248f, 0.118f }, .thumbB = { -0.046f, -0.272f, 0.022f },
         .wrist = { 0.082f, -0.412f, 0.140f }, .anchor = { 0.380f, -0.700f, 0.400f },
-        .fingerTh = 0.027f, .armTh = 0.075f
+        .fingerTh = 0.027f, .armTh = 0.075f, .curl = 0.35f,
+        .triggerPull = triggerPull
     };
     DrawHandSpec(&rh);
 
@@ -476,6 +493,7 @@ static void DrawPistolModel(float muzzleTimer, float reloadT, float shotAge,
     lh.wrist = Vector3Add(lHand, (Vector3){ -0.030f, -0.075f, 0.040f });
     lh.anchor = (Vector3){ -0.400f, -0.720f, 0.280f };
     lh.fingerTh = 0.024f; lh.armTh = 0.070f;
+    lh.curl = 0.50f; lh.triggerPull = 0.0f;
     DrawHandSpec(&lh);
 
     // ---- effects ----
@@ -615,7 +633,8 @@ static void DrawAKRModel(float muzzleTimer, float reloadT, float shotAge,
         .seg1 = { -0.006f, -0.004f, -0.070f }, .seg2 = { -0.040f, -0.006f, -0.010f },
         .thumbA = { 0.020f, -0.205f, 0.175f }, .thumbB = { -0.048f, -0.230f, 0.095f },
         .wrist = { 0.075f, -0.375f, 0.190f }, .anchor = { 0.400f, -0.700f, 0.420f },
-        .fingerTh = 0.027f, .armTh = 0.078f
+        .fingerTh = 0.027f, .armTh = 0.078f, .curl = 0.35f,
+        .triggerPull = triggerPull
     };
     DrawHandSpec(&rh);
 
@@ -632,6 +651,7 @@ static void DrawAKRModel(float muzzleTimer, float reloadT, float shotAge,
     lh.wrist = Vector3Add(lHand, (Vector3){ -0.030f, -0.025f, 0.120f });
     lh.anchor = (Vector3){ -0.420f, -0.600f, -0.320f };
     lh.fingerTh = 0.025f; lh.armTh = 0.070f;
+    lh.curl = 0.50f; lh.triggerPull = 0.0f;
     DrawHandSpec(&lh);
 
     // ---- effects ----
@@ -769,7 +789,8 @@ static void DrawSniperModel(float muzzleTimer, float reloadT, float shotAge,
         .seg1 = { -0.006f, -0.004f, -0.070f }, .seg2 = { -0.040f, -0.006f, -0.010f },
         .thumbA = { 0.020f, -0.190f, 0.160f }, .thumbB = { -0.048f, -0.215f, 0.075f },
         .wrist = { 0.075f, -0.360f, 0.180f }, .anchor = { 0.400f, -0.680f, 0.420f },
-        .fingerTh = 0.027f, .armTh = 0.078f
+        .fingerTh = 0.027f, .armTh = 0.078f, .curl = 0.35f,
+        .triggerPull = triggerPull
     };
     if (bLift > 0.001f) {
         Vector3 boltHand = Vector3Add(bp, (Vector3){ 0.020f, 0.010f, 0.0f });
@@ -793,6 +814,7 @@ static void DrawSniperModel(float muzzleTimer, float reloadT, float shotAge,
     lh.wrist = Vector3Add(lHand, (Vector3){ -0.030f, -0.030f, 0.100f });
     lh.anchor = (Vector3){ -0.400f, -0.620f, -0.450f };
     lh.fingerTh = 0.025f; lh.armTh = 0.070f;
+    lh.curl = 0.50f; lh.triggerPull = 0.0f;
     DrawHandSpec(&lh);
 
     // ---- effects ----
@@ -816,6 +838,8 @@ static void DrawSniperModel(float muzzleTimer, float reloadT, float shotAge,
 static void DrawShotgunModel(float muzzleTimer, float reloadT, float shotAge,
                              bool emptyReload) {
     (void)emptyReload;
+    float triggerPull = (shotAge >= 0.0f && shotAge < 0.14f)
+        ? expf(-shotAge * 20.0f) : 0.0f;
     // Pump stroke after a shot: back, dwell, forward.
     float pump = 0.0f;
     if (shotAge >= 0.0f && shotAge < 0.55f) {
@@ -877,7 +901,8 @@ static void DrawShotgunModel(float muzzleTimer, float reloadT, float shotAge,
         .seg1 = { -0.006f, -0.004f, -0.070f }, .seg2 = { -0.040f, -0.006f, -0.010f },
         .thumbA = { 0.020f, -0.205f, 0.165f }, .thumbB = { -0.048f, -0.230f, 0.085f },
         .wrist = { 0.075f, -0.375f, 0.180f }, .anchor = { 0.400f, -0.700f, 0.420f },
-        .fingerTh = 0.027f, .armTh = 0.078f
+        .fingerTh = 0.027f, .armTh = 0.078f, .curl = 0.35f,
+        .triggerPull = triggerPull
     };
     DrawHandSpec(&rh);
 
@@ -905,6 +930,7 @@ static void DrawShotgunModel(float muzzleTimer, float reloadT, float shotAge,
     lh.wrist = Vector3Add(lHand, (Vector3){ -0.030f, -0.028f, 0.110f });
     lh.anchor = (Vector3){ -0.410f, -0.620f, -0.380f };
     lh.fingerTh = 0.025f; lh.armTh = 0.070f;
+    lh.curl = 0.50f; lh.triggerPull = 0.0f;
     DrawHandSpec(&lh);
 
     // ---- effects ----
@@ -925,10 +951,11 @@ static void DrawShotgunModel(float muzzleTimer, float reloadT, float shotAge,
 void Weapon_DrawViewmodel(int index, Vector3 off, float muzzleTimer, float reloadT,
                           bool emptyReload, float adsBlend, float time,
                           float sprintBlend, float moveRoll, float shotAge,
-                          float switchT) {
+                          float switchT, float slideBlend) {
     s_animTime = time;
     float ab = ClampF(adsBlend, 0.0f, 1.0f);
     s_adsBlend = ab;
+    float sl = ClampF(slideBlend, 0.0f, 1.0f);
     float damp = 1.0f - ab * 0.82f;
     float sc = 1.0f - sprintBlend;
     ReloadBeats beats = ReloadBeats_Get(emptyReload);
@@ -974,11 +1001,25 @@ void Weapon_DrawViewmodel(int index, Vector3 off, float muzzleTimer, float reloa
     ImpactJolt(reloadT, beats.insert, 1.0f, &pos, &roll, &pitch);
     ImpactJolt(reloadT, beats.slap, 0.32f, &pos, &roll, &pitch);
 
-    float recoil = 0.0f;
-    if (shotAge >= 0.0f && shotAge < 0.35f) {
-        float k = expf(-shotAge * 18.0f);
-        recoil = (index == 0 ? 3.0f : index == 1 ? 2.2f : index == 3 ? 4.0f : 1.0f) * k;
+    float recoil = 0.0f, recoilSide = 0.0f, recoilBack = 0.0f;
+    if (shotAge >= 0.0f && shotAge < 0.6f) {
+        // Two-stage spring: a sharp punch that decays fast plus a slower
+        // settle, so the gun snaps back instead of sliding home linearly.
+        float kick = expf(-shotAge * 26.0f);
+        float settle = expf(-shotAge * 6.5f);
+        float base = (index == 0 ? 3.4f : index == 1 ? 2.6f
+                    : index == 3 ? 5.2f : 1.3f);
+        recoil = base * (0.62f * kick + 0.38f * settle);
+        recoilSide = ((index & 1) ? -1.0f : 1.0f) * kick * 1.1f;
+        recoilBack = kick * (index == 3 ? 0.045f : 0.022f);
     }
+    pos.z += recoilBack;
+    // Combat slide: drop and cant the gun while the camera dips.
+    pos.y -= 0.145f * sl;
+    pos.x += 0.055f * sl;
+    pos.z += 0.030f * sl;
+    roll += 20.0f * sl;
+    pitch += -13.0f * sl;
 
     rlPushMatrix();
     rlTranslatef(pos.x, pos.y, pos.z);
@@ -987,7 +1028,7 @@ void Weapon_DrawViewmodel(int index, Vector3 off, float muzzleTimer, float reloa
     // rotations below pivot around the grip so recoil/reload/sprint arc
     // naturally instead of swinging the whole gun around the camera.
     rlTranslatef(0, -0.22f, 0.05f);
-    rlRotatef(roll + moveRoll * (1.0f - ab) + 13.0f * sprintBlend + 14.0f * switchT, 0, 0, 1);
+    rlRotatef(roll + recoilSide + moveRoll * (1.0f - ab) + 13.0f * sprintBlend + 14.0f * switchT, 0, 0, 1);
     rlRotatef(pitch + recoil - 22.0f * sprintBlend - 28.0f * switchT, 1, 0, 0);
     // swing the muzzle outboard while sprinting so the gun reads in profile
     // instead of pointing its buttpad at the camera

@@ -156,10 +156,12 @@ void Shadow_SetSun(ShadowMap* s, Vector3 sunDir, Vector3 sunColor,
 void Shadow_SetBlockers(ShadowMap* s, const ShadowBlocker* blockers, int count);
 
 // GPU sun shadow pass: rasterises this frame's blocker boxes into a depth map
-// from the sun's point of view. Call once per frame before the lit pass;
+// from the sun's point of view. The orthographic light box is fitted to the
+// camera frustum (and texel-snapped) so the map follows the view and stays
+// sharp as the player turns. Call once per frame before the lit pass;
 // Shadow_ApplyLit then samples it with PCF instead of walking the BVH for the
 // sun. Lamp rays and the AO ray keep using the BVH.
-void Shadow_RenderSunMap(ShadowMap* s, Vector3 camPos,
+void Shadow_RenderSunMap(ShadowMap* s, Camera3D cam,
                          const ShadowBlocker* blockers, int count);
 
 // Bind the forward lighting program and upload sun, map lights and transient
