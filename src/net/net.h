@@ -42,6 +42,7 @@ enum { NET_OFF = 0, NET_HOST = 1, NET_CLIENT = 2 };
 enum {
     P_HELLO = 1, P_WELCOME, P_STATE, P_SNAPSHOT, P_DAMAGE,
     P_ENEMY_HIT, P_KILL, P_BARREL, P_BARREL_HIT, P_NOISE, P_PICKUP, P_BYE,
+    P_PROP_HIT, P_PROP_BLAST,
 };
 
 // events drained by game.c after Net_Update (side effects live in game code)
@@ -56,7 +57,20 @@ enum {
     NEV_ENEMY_DIE,    // i0 = enemy idx, a = death position (client feedback)
     NEV_NOISE,        // a = position (host: alert enemies)
     NEV_MY_KILL,      // i0 = 1 headshot, i1 = 1 elite kill (confirmed by a remote, score it)
+    NEV_PROP_HIT,     // i0 = prop idx, i1 = attacker id, f0 = dmg, a = hit pos, b = dir (host applies)
+    NEV_PROP_BLAST,   // i0 = prop idx, a = blast pos (client replays hazard crate blast)
 };
+
+// prop snapshot flags
+#define NETPF_ALIVE      1
+
+// Host-authoritative crate state: transform, health and respawn mirror.
+typedef struct __attribute__((packed)) {
+    float   x, y, z;
+    int16_t qx, qy, qz, qw; // rotation quaternion, normalised to [-32767, 32767]
+    float   health;
+    uint8_t flags;          // NETPF_ALIVE
+} NetPropSnap;
 
 typedef struct __attribute__((packed)) {
     uint8_t id, health, weapon, flags, kills, deaths;
@@ -138,6 +152,12 @@ typedef struct {
     bool   esnapHave[MAX_ENEMIES];
     bool   esnapAlivePrev[MAX_ENEMIES];
     float  esnapTime;
+    // client mirror of host destructible crates (host snapshot carries pose,
+    // health and alive flag; game.c applies it through Phys_SetPropPose)
+    NetPropSnap psnap[MAX_PROPS];
+    bool        psnapValid;
+    bool        psnapDirty;   // a fresh host snapshot arrived this frame
+    float       psnapTime;
     float  enemyShotCd;
     float  pickupTaken[MAX_PICKUPS];  // client: local pickup prediction times
     // local death flow (driven by game.c)
@@ -177,7 +197,8 @@ void Net_Shutdown(NetState* n);
 void Net_Update(NetState* n, float dt, const NetLocalState* me,
                 Enemy* enemies, int enemyCount,
                 Pickup* pickups, int pickupCount,
-                Barrel* barrels, int barrelCount);
+                Barrel* barrels, int barrelCount,
+                const Prop* props, int propCount);
 
 // helpers shared with game/ui code
 bool  Net_HasPeers(const NetState* n);
@@ -197,6 +218,12 @@ void Net_SendEnemyHit(NetState* n, int enemyIdx, int zone, float dmg, Vector3 hi
 void Net_SendDamageTo(NetState* n, int targetId, float dmg, bool head, Vector3 attackerPos, int attackerId);
 void Net_SendBarrelHit(NetState* n, int barrelIdx, float dmg);
 void Net_NotifyBarrel(NetState* n, int barrelIdx, Vector3 pos);
+// Client shot a crate: host applies the damage authoritatively. Prop hits are
+// validated by damage bounds and source address; direction is normalised.
+void Net_SendPropHit(NetState* n, int propIdx, float dmg, Vector3 hitPos, Vector3 dir);
+// Host replays a hazard crate detonation on every client (visual + local
+// player splash; crate health stays snapshot-authoritative).
+void Net_NotifyPropBlast(NetState* n, int propIdx, Vector3 pos);
 void Net_NotifyEnemyKilled(NetState* n, int killerId, bool head, bool elite);
 void Net_SendNoise(NetState* n, Vector3 pos);
 void Net_RequestPickup(NetState* n, int idx);

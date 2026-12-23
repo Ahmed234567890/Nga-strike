@@ -20,11 +20,20 @@ static const SkyKey kKeys[] = {
       { 0.16f, 0.16f, 0.28f }, { 0.12f, 0.13f, 0.22f }, { 0.06f, 0.06f, 0.09f } },
     { 6.5f, { 232, 138, 82, 255 }, { 58, 84, 148, 255 },
       { 1.05f, 0.55f, 0.28f }, { 0.24f, 0.24f, 0.33f }, { 0.16f, 0.14f, 0.12f } },
+    // Clear morning: by 08:00 the sky should already read as blue daylight,
+    // not as an extended orange sunrise.
+    { 8.0f, { 205, 220, 237, 255 }, { 64, 104, 202, 255 },
+      { 1.12f, 0.98f, 0.78f }, { 0.33f, 0.39f, 0.52f }, { 0.25f, 0.22f, 0.19f } },
     { 12.0f, { 195, 215, 232, 255 }, { 72, 112, 208, 255 },
+      { 1.16f, 1.03f, 0.84f }, { 0.36f, 0.43f, 0.55f }, { 0.27f, 0.24f, 0.21f } },
+    // Hold the classic noon palette through mid-afternoon so the default
+    // 14:00 look (the old fixed key light) is preserved exactly; the golden
+    // hour then ramps in from 15:00 to 17:00.
+    { 15.0f, { 195, 215, 232, 255 }, { 72, 112, 208, 255 },
       { 1.16f, 1.03f, 0.84f }, { 0.36f, 0.43f, 0.55f }, { 0.27f, 0.24f, 0.21f } },
     { 17.0f, { 220, 190, 170, 255 }, { 86, 108, 170, 255 },
       { 1.12f, 0.82f, 0.52f }, { 0.30f, 0.32f, 0.42f }, { 0.22f, 0.19f, 0.17f } },
-    { 18.5f, { 238, 144, 78, 255 }, { 76, 88, 146, 255 },
+    { 18.5f, { 238, 144, 78, 255 }, { 62, 94, 176, 255 },
       { 1.05f, 0.50f, 0.24f }, { 0.24f, 0.22f, 0.30f }, { 0.15f, 0.12f, 0.11f } },
     { 20.0f, { 72, 52, 74, 255 }, { 18, 22, 52, 255 },
       { 0.22f, 0.16f, 0.20f }, { 0.13f, 0.12f, 0.20f }, { 0.07f, 0.06f, 0.08f } },
@@ -66,9 +75,12 @@ void DayNight_Evaluate(const DayNight* dn, DayNightLighting* out) {
     out->ambientGround = Vector3Lerp(a->ambGnd, b->ambGnd, t);
     out->sunColor = Vector3Lerp(a->sun, b->sun, t);
 
-    // East-west arc: sunrise at 6, highest at 12, sunset at 18.
+    // East-west arc calibrated to the historical key light: at 14:00 the
+    // direction normalises to exactly normalize(-90,70,90) (the old fixed sun
+    // angle), so the afternoon shadows fall as they always did while the
+    // morning/evening still sweep east-to-west with noon at ~42 degrees.
     float arc = (h - 6.0f) * PI / 12.0f;
-    Vector3 sun = { cosf(arc) * 0.96f, sinf(arc) * 0.96f, 0.42f };
+    Vector3 sun = { 2.0f * cosf(arc), 0.898056f * sinf(arc), 1.0f };
     sun = Vector3Normalize(sun);
     out->glowDir = sun;
     out->moon = sun.y < 0.0f;

@@ -2174,7 +2174,7 @@ static void DrawBoxEnhanced(Box b, Vector3 camPos) {
 // with the default shader BEFORE the lit group: gives the sky a modern
 // top-down gradient instead of a single flat clear color. The sun's half of
 // the dome gets a warm halo so the visible sun agrees with the shadow light.
-static const float kSkyEle[6] = { -5.0f, 3.0f, 12.0f, 24.0f, 42.0f, 62.0f };
+static const float kSkyEle[7] = { -5.0f, 3.0f, 12.0f, 24.0f, 42.0f, 62.0f, 90.0f };
 static const unsigned char kSkyCols[7][3] = {
     { 195, 215, 232 }, // below horizon
     { 200, 218, 236 },
@@ -2187,13 +2187,29 @@ static const unsigned char kSkyCols[7][3] = {
 
 static Color SkyColorAt(int ring, float az, float ele, Vector3 sunDir,
                         Color horizon, Color zenith, float sunGlow) {
-    // The historical gradient supplies the shape; the day/night palette
-    // supplies the colour, so noon matches the old sky and dawn/dusk/night
-    // reuse the same curve.
+    // Keep the historical gradient shape and recolour it for the time of
+    // day with a per-channel gain derived from the palette relative to the
+    // classic noon ramp. At noon the gain is exactly 1, so the sky is
+    // pixel-identical to the old fixed palette instead of being blended away
+    // from it; dawn/dusk/night tint the same curve instead of replacing it.
     float t = ClampF((kSkyEle[ring] + 5.0f) / 67.0f, 0.0f, 1.0f);
-    Color palette = ColorLerp(horizon, zenith, powf(t, 0.85f));
-    Color base = { kSkyCols[ring][0], kSkyCols[ring][1], kSkyCols[ring][2], 255 };
-    Color c = ColorLerp(base, palette, 0.72f);
+    float w = powf(t, 0.85f);
+    static const float kBaseH[3] = { 195.0f, 215.0f, 232.0f };
+    static const float kBaseZ[3] = {  72.0f, 112.0f, 208.0f };
+    const float pal[3] = {
+        (float)horizon.r + ((float)zenith.r - (float)horizon.r) * w,
+        (float)horizon.g + ((float)zenith.g - (float)horizon.g) * w,
+        (float)horizon.b + ((float)zenith.b - (float)horizon.b) * w,
+    };
+    float rgb[3];
+    for (int i = 0; i < 3; i++) {
+        float baseRef = kBaseH[i] + (kBaseZ[i] - kBaseH[i]) * w;
+        float gain = baseRef > 1.0f ? pal[i] / baseRef : 0.0f;
+        float c = (float)kSkyCols[ring][i] * gain;
+        if (c < 0.0f) c = 0.0f;
+        if (c > 255.0f) c = 255.0f;
+        rgb[i] = c;
+    }
     Vector3 d = { cosf(ele)*cosf(az), sinf(ele), cosf(ele)*sinf(az) };
     float sd = Vector3DotProduct(d, sunDir);
     if (sd < 0.0f) sd = 0.0f;
@@ -2203,6 +2219,9 @@ static Color SkyColorAt(int ring, float az, float ele, Vector3 sunDir,
     float horizonGlow = expf(-fabsf(ele)*6.0f);
     float g = glow + horizonGlow*0.06f*sd;
     if (g > 1.0f) g = 1.0f;
+    Color c = { (unsigned char)(rgb[0] + 0.5f),
+                (unsigned char)(rgb[1] + 0.5f),
+                (unsigned char)(rgb[2] + 0.5f), 255 };
     c.r = (unsigned char)((float)c.r + (255.0f - (float)c.r)*g);
     c.g = (unsigned char)((float)c.g + (232.0f - (float)c.g)*g);
     c.b = (unsigned char)((float)c.b + (200.0f - (float)c.b)*g);

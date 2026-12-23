@@ -36,6 +36,7 @@ typedef struct {
     int   fpsLimit;       // 0 = uncapped, else 30/60/120/144/240
     bool  msaa;           // 4x MSAA; applied at startup (restart required)
     bool  lampShadows;    // ray-traced occlusion for map/actor lights
+    bool  godRays;        // screen-space volumetric sun shafts
     int   fogDensity;     // 0 light, 1 normal, 2 dense
     int   exposure;       // world exposure percent (80..120)
     int   contrast;       // world contrast percent (80..120)

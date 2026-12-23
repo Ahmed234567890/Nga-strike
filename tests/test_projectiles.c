@@ -251,7 +251,7 @@ static void TestPropShot(void) {
     CHECK(g.hitMarkerTimer > 0.0f, "crate hit shows a hit marker");
 
     int scoreBefore = g.score;
-    Game_DamageProp(&g, 0, 1000.0f, p->position, (Vector3){ 0, 0, 1 });
+    Game_DamageProp(&g, 0, 1000.0f, p->position, (Vector3){ 0, 0, 1 }, 0);
     CHECK(!p->alive, "crate shatters when health runs out");
     CHECK(p->respawnTimer > 0.0f, "shattered crate schedules a respawn");
     CHECK(g.score > scoreBefore, "crate destruction scores");
@@ -302,7 +302,7 @@ static void TestExplosiveCrate(void) {
     g.player.position = (Vector3){ 0.0f, 0.0f, 10.5f };
     g.player.health = 100.0f;
 
-    Game_DamageProp(&g, 2, 50.0f, p->position, (Vector3){ 0, 0, 1 });
+    Game_DamageProp(&g, 2, 50.0f, p->position, (Vector3){ 0, 0, 1 }, 0);
     CHECK(!p->alive, "explosive crate dies");
     int active = 0;
     for (int i = 0; i < MAX_EXPLOSIONS; i++) if (g.explosions[i].active) active++;

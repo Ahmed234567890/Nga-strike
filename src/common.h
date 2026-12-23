@@ -67,6 +67,7 @@
 #define PROP_HALF             0.50f
 #define PROP_HEALTH           80.0f
 #define PROP_RESPAWN_TIME     22.0f
+#define PROP_BLAST_RADIUS     6.5f
 
 typedef struct {
     Vector3 position;   // feet

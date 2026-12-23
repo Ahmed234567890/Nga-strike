@@ -527,7 +527,12 @@ void Enemy_UpdateAll(Enemy* enemies, int count, int activeCount,
                 while (df < -PI) df += 2 * PI;
                 bool inCone = fabsf(df) < ((e->alertTimer > 0 || d < 7.0f) ? PI : 1.15f);
                 float hp = ClampF(t->player->health / 100.0f, 0.0f, 1.0f);
-                feats[fc][0] = (uint8_t)ClampF(d * 4.0f, 0.0f, 255.0f); // 0.25 m buckets
+                // Rational distance curve: slope ~4/m near the bot (matching
+                // the old 0.25 m buckets) but never saturating, so targets
+                // beyond 63.75 m stay distinguishable on 128/256 m arenas.
+                // 40 m -> 98, 64 m -> 128, 128 m -> 170, 256 m -> 204.
+                feats[fc][0] = (uint8_t)ClampF(d * 255.0f / (d + 64.0f),
+                                               0.0f, 255.0f);
                 feats[fc][1] = seen ? 255 : 0;
                 feats[fc][2] = inCone ? 255 : 0;
                 feats[fc][3] = (uint8_t)((1.0f - hp) * 255.0f);         // wounded prey
@@ -1133,7 +1138,7 @@ void Enemy_DrawAll(const Enemy* enemies, int count, Vector3 playerPos,
         float rollLean = (e->state == E_STRAFE) ? e->strafeDir * 6.0f : 0.0f;
 
         // Soft blob shadow: test on, write off (never erases ground/props
-        // behind it). Only used when ray-traced shadows are unavailable/off.
+        // behind it). Only used when sun shadows are unavailable/off.
         if (fakeBlobs) {
             rlDrawRenderBatchActive();
             rlDisableDepthMask();

@@ -29,7 +29,8 @@ enum {
 static void Game_UpdateProjectiles(Game* g, float dt);
 static void Game_DrawProjectiles(const Game* g);
 static void ExplodeBarrel(Game* g, int idx, Vector3 hitPos, int credit, bool fromNet);
-static void Game_PropBlast(Game* g, int idx, Vector3 hitPos);
+static void Game_PropBlast(Game* g, int idx, Vector3 c, Vector3 hitPos,
+                           bool fromNet, int credit);
 
 static Vector3 ShotDir(const Game* g, const Weapon* w, Vector3 forward) {
     float spread = w->spreadHip + (w->spreadAds - w->spreadHip) * g->adsBlend;
@@ -120,15 +121,31 @@ static void Prop_Respawn(Game* g, Prop* p) {
 
 static void Props_Update(Game* g, float dt) {
     bool client = g->net.active && g->net.mode == NET_CLIENT;
+    bool clientMirror = client && g->net.psnapValid;
     for (int i = 0; i < MAX_PROPS; i++) {
         Prop* p = &g->props[i];
         if (p->flash > 0) p->flash -= dt;
+        // With a host prop snapshot the client mirrors transforms/health and
+        // must not simulate, destroy or respawn crates on its own.
+        if (clientMirror) continue;
         if (!p->alive) {
             if (client || p->respawnTimer >= 1e8f) continue;
             p->respawnTimer -= dt;
             if (p->respawnTimer <= 0) {
-                // Do not materialise a crate on top of the player.
-                if (Vector3Distance(g->player.position, p->home) < 3.0f)
+                // Do not materialise a crate on top of any living player.
+                bool blocked = Vector3Distance(g->player.position, p->home) < 3.0f;
+                if (!blocked && g->net.active && g->net.mode == NET_HOST) {
+                    for (int k = 0; k < NET_MAX_PLAYERS; k++) {
+                        const NetPeer* peer = &g->net.peers[k];
+                        if (!peer->used || peer->id == g->net.myId) continue;
+                        if ((peer->flags & NETF_ALIVE) &&
+                            Vector3Distance(peer->targetPos, p->home) < 3.0f) {
+                            blocked = true;
+                            break;
+                        }
+                    }
+                }
+                if (blocked)
                     p->respawnTimer = 1.5f;
                 else
                     Prop_Respawn(g, p);
@@ -150,21 +167,30 @@ static void Props_Update(Game* g, float dt) {
     }
 }
 
+// Authoritative crate damage (host or single-player). On a client this is a
+// local prediction only: it plays the hit feedback and asks the host to apply
+// the damage, so crate health/destruction can never diverge between peers.
 static void Game_DamageProp(Game* g, int idx, float dmg, Vector3 hitPos,
-                            Vector3 dir) {
+                            Vector3 dir, int credit) {
+    if (idx < 0 || idx >= MAX_PROPS) return;
     Prop* p = &g->props[idx];
     if (!p->alive) return;
-    p->health -= dmg;
+    bool client = g->net.active && g->net.mode == NET_CLIENT;
     p->flash = 0.12f;
     FX_SpawnWoodSplinters(g->particles, MAX_PARTICLES, hitPos, 6);
     Audio_PlayHit(&g->audio, 1.22f + RandomFloat() * 0.10f);
+    g->hitMarkerType = 1;
+    g->hitMarkerTimer = HITMARKER_TIME;
+    if (client) {
+        Net_SendPropHit(&g->net, idx, dmg, hitPos, dir);
+        return;
+    }
+    p->health -= dmg;
     if (p->physId >= 0 && Vector3LengthSqr(dir) > 1e-4f) {
         Vector3 imp = Vector3Scale(Vector3Normalize(dir), dmg * 1.1f);
         imp.y += dmg * 0.10f;
         Phys_ApplyPropImpulse(g->phys, p->physId, imp, hitPos);
     }
-    g->hitMarkerType = 1;
-    g->hitMarkerTimer = HITMARKER_TIME;
     if (p->health > 0) return;
 
     p->alive = false;
@@ -175,14 +201,19 @@ static void Game_DamageProp(Game* g, int idx, float dmg, Vector3 hitPos,
                 (Vector3){ p->position.x, 0.10f, p->position.z }, 0.85f,
                 (Color){ 74, 54, 32, 200 }, &g->decalCursor);
     Audio_PlayHit(&g->audio, 0.72f);
-    if (!(g->net.active && g->net.mode == NET_CLIENT)) g->score += 15;
+    // credit follows the player who caused the destruction; chain reactions
+    // started by a remote client's shot must not pay the host instead.
+    if (!g->net.active || credit == g->net.myId) g->score += 15;
     if (p->physId >= 0) Phys_ParkProp(g->phys, p->physId);
-    if (p->explosive) Game_PropBlast(g, idx, hitPos);
+    if (p->explosive)
+        Game_PropBlast(g, idx, p->position, hitPos, false, credit);
 }
 
 // Radial blast on crates: impulse the rigid bodies outward and up, damage by
-// distance. Called from ExplodeBarrel so barrels chain into crates.
-static void Props_Blast(Game* g, Vector3 c, float radius, float power) {
+// distance. Called from ExplodeBarrel so barrels chain into crates. Host/solo
+// only: clients receive the resulting alive/pose state in the host snapshot.
+static void Props_Blast(Game* g, Vector3 c, float radius, float power, int credit) {
+    if (g->net.active && g->net.mode == NET_CLIENT) return;
     for (int i = 0; i < MAX_PROPS; i++) {
         Prop* p = &g->props[i];
         if (!p->alive) continue;
@@ -197,7 +228,7 @@ static void Props_Blast(Game* g, Vector3 c, float radius, float power) {
             imp.y += power * fall * 0.45f;
             Phys_ApplyPropImpulse(g->phys, p->physId, imp, p->position);
         }
-        Game_DamageProp(g, i, BARREL_DAMAGE * 0.7f * fall, p->position, away);
+        Game_DamageProp(g, i, BARREL_DAMAGE * 0.7f * fall, p->position, away, credit);
     }
 }
 
@@ -285,6 +316,7 @@ static void Game_PlaceLocalPlayer(Game* g, int spawnIndex) {
     g->reloadPlayedCharge = false;
     g->reloadEmpty = false;
     g->fireCd = 0;
+    g->shotTimer = 999.0f;
     g->switchTimer = 0;
     g->muzzleTimer = 0;
     g->recoilBack = 0;
@@ -332,6 +364,7 @@ void Game_Init(Game* g, const Settings* initialSettings) {
     FX_Init(g->particles, MAX_PARTICLES, g->tracers, MAX_TRACERS, g->decals, MAX_DECALS);
     Audio_Init(&g->audio);
     Shadow_Init(&g->shadow);
+    GodRays_Init(&g->godRays);
     g->sens = g->set.sens;
     g->masterVol = g->set.volume;
     Game_ApplyAudioSettings(g);
@@ -406,6 +439,7 @@ static void Game_ResetRoundState(Game* g, int spawnIndex) {
     Game_PlaceLocalPlayer(g, spawnIndex);
 
     g->fireCd = 0;
+    g->shotTimer = 999.0f;
     g->muzzleTimer = 0;
     g->reloading = false;
     g->reloadTimer = 0;
@@ -623,6 +657,7 @@ static BoundingBox BarrelBox(const Barrel* b) {
 }
 
 static void ExplodeBarrel(Game* g, int idx, Vector3 hitPos, int credit, bool fromNet) {
+    (void)fromNet;
     Barrel* b = &g->barrels[idx];
     if (!b->alive) return;
     b->alive = false;
@@ -689,18 +724,21 @@ static void ExplodeBarrel(Game* g, int idx, Vector3 hitPos, int credit, bool fro
             else g->barrels[i].flash = 0.2f;
         }
     }
-    // crates caught in the blast get shoved and splintered
-    Props_Blast(g, c, BARREL_BLAST, 85.0f);
+    // crates caught in the blast get shoved and splintered (host/solo)
+    Props_Blast(g, c, BARREL_BLAST, 85.0f, credit);
     // host announces the blast so every peer replays it on their own world
     if (!fromNet && g->net.active && g->net.mode == NET_HOST)
         Net_NotifyBarrel(&g->net, idx, c);
 }
 
 // A hazard crate detonates when its health runs out: smaller than a barrel
-// blast, but it chains barrels and other hazard crates.
-static void Game_PropBlast(Game* g, int idx, Vector3 hitPos) {
-    Vector3 c = g->props[idx].position;
-    const float R = 6.5f;
+// blast, but it chains barrels and other hazard crates. Host/solo runs the
+// authoritative damage and broadcasts P_PROP_BLAST; a client replay uses
+// fromNet=true and only plays FX + its own player splash (enemy, barrel and
+// crate health all stay host-authoritative via events/snapshot).
+static void Game_PropBlast(Game* g, int idx, Vector3 c, Vector3 hitPos,
+                           bool fromNet, int credit) {
+    const float R = PROP_BLAST_RADIUS;
     (void)hitPos;
     FX_SpawnExplosion(g->explosions, MAX_EXPLOSIONS, g->particles, MAX_PARTICLES, c, 4);
     FX_AddDecal(g->decals, MAX_DECALS, (Vector3){ c.x, 0.10f, c.z }, 1.6f,
@@ -731,33 +769,45 @@ static void Game_PropBlast(Game* g, int idx, Vector3 hitPos) {
                     : (Vector3){ 0.0f, 1.0f, 0.0f };
                 SpawnEnemyRagdoll(g, i, e->position, ragDir,
                                   30.0f + 28.0f * (1.0f - d / R));
-                g->kills++;
-                g->score += e->elite ? 200 : 100;
-                g->hitMarkerType = 3;
-                g->hitMarkerTimer = HITMARKER_TIME;
+                if (!g->net.active || credit == g->net.myId) {
+                    g->kills++;
+                    g->score += e->elite ? 200 : 100;
+                    g->hitMarkerType = 3;
+                    g->hitMarkerTimer = HITMARKER_TIME;
+                } else if (g->net.mode == NET_HOST) {
+                    Net_NotifyEnemyKilled(&g->net, credit, false, e->elite);
+                }
             }
         }
     }
-    float pd = Vector3Distance(g->player.position, c);
-    if (pd < R) {
-        float dmg = 110.0f * 0.60f * (1.0f - pd / R * 0.5f);
-        if (Player_TakeDamage(&g->player, dmg)) {
-            g->damageFlash = 0.6f;
-            DamageFX_SpawnIndicator(g->dmgInds, MAX_DAMAGE_INDICATORS, c);
-            PlaySoundPitched(g->audio.playerHurt, 0.8f);
+    if (!clientSide || fromNet) {
+        float pd = Vector3Distance(g->player.position, c);
+        if (pd < R) {
+            float dmg = 110.0f * 0.60f * (1.0f - pd / R * 0.5f);
+            if (Player_TakeDamage(&g->player, dmg)) {
+                g->damageFlash = 0.6f;
+                DamageFX_SpawnIndicator(g->dmgInds, MAX_DAMAGE_INDICATORS, c);
+                PlaySoundPitched(g->audio.playerHurt, 0.8f);
+            }
         }
     }
-    for (int i = 0; i < MAX_BARRELS; i++) {
-        Barrel* b = &g->barrels[i];
-        if (!b->alive) continue;
-        Vector3 bc = { b->position.x, 0.9f, b->position.z };
-        if (Vector3Distance(bc, c) >= R) continue;
-        b->health -= 150.0f;
-        if (b->health <= 0) ExplodeBarrel(g, i, bc, g->net.myId, false);
-        else b->flash = 0.2f;
+    if (!clientSide) {
+        for (int i = 0; i < MAX_BARRELS; i++) {
+            Barrel* b = &g->barrels[i];
+            if (!b->alive) continue;
+            Vector3 bc = { b->position.x, 0.9f, b->position.z };
+            if (Vector3Distance(bc, c) >= R) continue;
+            b->health -= 150.0f;
+            if (b->health <= 0) ExplodeBarrel(g, i, bc, credit, false);
+            else b->flash = 0.2f;
+        }
+        // other crates in range: shove and splinter (explosive ones may chain;
+        // each crate is marked dead before its own recursion so depth <= 8)
+        Props_Blast(g, c, R, 60.0f, credit);
+        // host announces the blast so clients replay the FX and local splash
+        if (!fromNet && g->net.active && g->net.mode == NET_HOST)
+            Net_NotifyPropBlast(&g->net, idx, c);
     }
-    // other crates in range: shove and splinter (explosive ones may chain)
-    Props_Blast(g, c, R, 60.0f);
 }
 
 static float WeaponBulletSpeed(int weapon) {
@@ -867,7 +917,7 @@ static void Game_ApplyBulletHit(Game* g, Projectile* p, int hitType,
         // Crates are cosmetic scoring targets, so a client keeps its own copy
         // (no authority conflict with the host's enemy/barrel state).
         float dmg = p->weapon == 2 ? p->damage * 1.6f : p->damage;
-        Game_DamageProp(g, hitIndex, dmg, hitPos, ray.direction);
+        Game_DamageProp(g, hitIndex, dmg, hitPos, ray.direction, g->net.myId);
         return;
     }
 
@@ -1175,6 +1225,7 @@ static void Game_DrawProjectiles(const Game* g) {
 
 static void Game_Fire(Game* g, Weapon* w, Vector3 forward) {
     g->fireCd = w->fireRate;
+    g->shotTimer = 0.0f;
     g->muzzleTimer = MUZZLE_FLASH_TIME;
     if (!(g->cheatInfAmmo && !g->net.active)) w->ammoInMag--;
     g->shots++;
@@ -1232,6 +1283,59 @@ static void Game_StartReload(Game* g, Weapon* w) {
     g->reloadPlayedCharge = false;
     if (g->audio.weaponSounds)
         PlaySoundPitched(g->audio.reload, 0.95f + RandomFloat() * 0.1f);
+}
+
+// Snapshot-driven crate mirror for LAN clients: host pose/health/alive are
+// authoritative. Entering the dead state plays the splinter/decal feedback
+// (the hazard blast itself arrives as NEV_PROP_BLAST); spawning re-poses the
+// local MuJoCo body at the host's transform so collisions stay in step.
+static void Game_ApplyNetProps(Game* g) {
+    if (!(g->net.active && g->net.mode == NET_CLIENT && g->net.psnapValid &&
+          g->net.psnapDirty))
+        return;
+    g->net.psnapDirty = false;
+    for (int i = 0; i < MAX_PROPS; i++) {
+        const NetPropSnap* s = &g->net.psnap[i];
+        Prop* p = &g->props[i];
+        bool alive = (s->flags & NETPF_ALIVE) != 0;
+        if (!alive) {
+            if (p->alive) {
+                p->alive = false;
+                p->health = 0.0f;
+                p->flash = 0.12f;
+                p->respawnTimer = PROP_RESPAWN_TIME;
+                FX_SpawnWoodSplinters(g->particles, MAX_PARTICLES, p->position, 24);
+                FX_SpawnSmoke(g->particles, MAX_PARTICLES, p->position, 3);
+                FX_AddDecal(g->decals, MAX_DECALS,
+                            (Vector3){ p->position.x, 0.10f, p->position.z }, 0.85f,
+                            (Color){ 74, 54, 32, 200 }, &g->decalCursor);
+                Audio_PlayHit(&g->audio, 0.72f);
+                if (p->physId >= 0) Phys_ParkProp(g->phys, p->physId);
+            }
+            continue;
+        }
+        if (!isfinite(s->x) || !isfinite(s->y) || !isfinite(s->z)) continue;
+        p->alive = true;
+        p->health = s->health;
+        if (!(p->respawnTimer >= 1e8f)) p->respawnTimer = 0.0f;
+        p->position = (Vector3){ s->x, s->y, s->z };
+        Quaternion q = {
+            (float)s->qx / 32767.0f,
+            (float)s->qy / 32767.0f,
+            (float)s->qz / 32767.0f,
+            (float)s->qw / 32767.0f,
+        };
+        float ql = sqrtf(q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w);
+        if (ql > 1e-5f) {
+            q.x /= ql; q.y /= ql; q.z /= ql; q.w /= ql;
+        } else {
+            q = QuaternionIdentity();
+        }
+        p->rotation = q;
+        p->velocity = (Vector3){ 0.0f, 0.0f, 0.0f };
+        if (p->physId >= 0)
+            Phys_SetPropPose(g->phys, p->physId, p->position, p->rotation);
+    }
 }
 
 // Apply LAN events queued by net.c (all side effects live in game code).
@@ -1327,6 +1431,17 @@ static void Game_ApplyNetEvents(Game* g) {
             Enemy_AlertAll(g->enemies, MAX_ENEMIES, e->a, e->f0 > 1.0f ? e->f0 : 34.0f);
             break;
         }
+        case NEV_PROP_HIT: {
+            if (e->i0 < 0 || e->i0 >= MAX_PROPS) break;
+            if (!(e->f0 >= 0.0f && e->f0 <= 1000.0f)) break;
+            Game_DamageProp(g, e->i0, e->f0, e->a, e->b, e->i1);
+            break;
+        }
+        case NEV_PROP_BLAST: {
+            if (e->i0 < 0 || e->i0 >= MAX_PROPS) break;
+            Game_PropBlast(g, e->i0, e->a, e->a, true, 0);
+            break;
+        }
         case NEV_MY_KILL: {
             bool head = e->i0 != 0;
             bool elite = e->i1 != 0;
@@ -1408,7 +1523,7 @@ void Game_Update(Game* g, float dt) {
         if (IsKeyPressed(keys[k]) && g->curWeapon != k) {
             g->curWeapon = k; w = &g->weapons[k];
             g->reloading = false; g->reloadTimer = 0;
-            g->fireCd = 0.35f; g->switchTimer = 0.35f;
+            g->fireCd = 0.35f; g->shotTimer = 999.0f; g->switchTimer = 0.35f;
             break;
         }
     }
@@ -1417,7 +1532,7 @@ void Game_Update(Game* g, float dt) {
         int n = (g->curWeapon + (wheel > 0 ? WEAPON_COUNT - 1 : 1)) % WEAPON_COUNT;
         g->curWeapon = n; w = &g->weapons[n];
         g->reloading = false; g->reloadTimer = 0;
-        g->fireCd = 0.35f; g->switchTimer = 0.35f;
+        g->fireCd = 0.35f; g->shotTimer = 999.0f; g->switchTimer = 0.35f;
     }
     }
 
@@ -1602,7 +1717,9 @@ void Game_Update(Game* g, float dt) {
     Vector3 forward = { cosf(g->pitch) * sinf(g->yaw), sinf(g->pitch), cosf(g->pitch) * cosf(g->yaw) };
     g->camera.target = Vector3Add(g->camera.position, forward);
 
-    g->fireCd -= dt; g->muzzleTimer -= dt; g->lastHitTimer -= dt;
+    g->fireCd -= dt;
+    if (g->shotTimer < 998.0f) g->shotTimer += dt;
+    g->muzzleTimer -= dt; g->lastHitTimer -= dt;
     if (g->boomTimer > 0) g->boomTimer -= dt;
     g->damageFlash -= dt; g->hitMarkerTimer -= dt; g->switchTimer -= dt;
     DamageFX_Update(g->dmgInds, g->dmgNums, MAX_DAMAGE_INDICATORS, MAX_DAMAGE_NUMBERS, dt);
@@ -1728,8 +1845,25 @@ void Game_Update(Game* g, float dt) {
             }
         }
         for (int k = 0; k < nt; k++) beforeHp[k] = tgts[k].player->health;
+        // Bots collide with, take cover behind and lose line of sight to live
+        // crates just like static walls. The nav grid stays map-baked; local
+        // steering + the stuck detector route around a crate when needed.
+        Box aiBoxes[WORLD_MAX_BOXES + MAX_PROPS];
+        int aiBoxCount = g->world.boxCount;
+        if (aiBoxCount > WORLD_MAX_BOXES) aiBoxCount = WORLD_MAX_BOXES;
+        if (aiBoxCount > 0)
+            memcpy(aiBoxes, g->world.boxes,
+                   (size_t)aiBoxCount * sizeof(Box));
+        for (int i = 0; i < MAX_PROPS && aiBoxCount < WORLD_MAX_BOXES + MAX_PROPS; i++) {
+            const Prop* pr = &g->props[i];
+            if (!pr->alive) continue;
+            BoundingBox bb = PropBox(pr);
+            Vector3 ctr = Vector3Scale(Vector3Add(bb.min, bb.max), 0.5f);
+            Vector3 ext = Vector3Scale(Vector3Subtract(bb.max, bb.min), 0.5f);
+            aiBoxes[aiBoxCount++] = (Box){ ctr, ext, (Color){ 0, 0, 0, 0 } };
+        }
         Enemy_UpdateAll(g->enemies, MAX_ENEMIES, g->set.botCount, tgts, nt,
-                        g->world.boxes, g->world.boxCount, &g->world,
+                        aiBoxes, aiBoxCount, &g->world,
                         g->world.limit, g->world.enemySpawns,
                         g->world.enemySpawnCount, &g->audio, dt,
                         g->dmgInds, MAX_DAMAGE_INDICATORS,
@@ -1853,7 +1987,8 @@ void Game_Update(Game* g, float dt) {
         ls.kills = g->kills;
         ls.deaths = g->net.selfDeaths;
         Net_Update(&g->net, dt, &ls, g->enemies, MAX_ENEMIES,
-                   g->pickups, g->world.pickupCount, g->barrels, MAX_BARRELS);
+                   g->pickups, g->world.pickupCount, g->barrels, MAX_BARRELS,
+                   g->props, MAX_PROPS);
         if (g->net.mode == NET_CLIENT && g->net.worldChanged) {
             g->net.worldChanged = false;
             Game_ApplyRemoteWorld(g, g->net.worldMode, g->net.worldSeed,
@@ -1861,6 +1996,7 @@ void Game_Update(Game* g, float dt) {
             g->net.spawnApplied = true;
             g->net.pendingSpawn = Game_LocalSpawnIndex(g);
         }
+        Game_ApplyNetProps(g);
         Game_ApplyNetEvents(g);
         // client spawn handshake: host assigned our spawn point
         if (g->net.mode == NET_CLIENT && g->net.connected && !g->net.spawnApplied) {
@@ -2079,7 +2215,7 @@ void Game_ApplyAudioSettings(Game* g) {
 static void Game_PrepareLighting(Game* g) {
     if (!g->shadow.available) return;
     // Stable slots: barrel i is ALWAYS lamp i, street lamps start at
-    // MAX_BARRELS and accents after them. The ray-traced shader only needs the
+    // MAX_BARRELS and accents after them. The lit shader only needs the
     // positions, but keeping the layout fixed keeps light colours attached to
     // the same fixture when a barrel dies and respawns.
     int n = 0;
@@ -2112,9 +2248,9 @@ static void Game_PrepareLighting(Game* g) {
 }
 
 // Collect every map light plus the handful of transient lights (muzzle
-// flashes, barrel blasts, enemy muzzle flashes). The ray-traced shader tests
-// each lamp only when the receiver is inside its radius, so distant map
-// lights cost a distance check rather than a visibility ray.
+// flashes, barrel blasts, enemy muzzle flashes). The lit shader tests each
+// lamp only when the receiver is inside its radius, so distant map lights cost
+// a distance check rather than a visibility ray.
 static void GatherLights(Game* g, PointLight* out, int* count) {
     *count = 0;
     if (!g->set.pointLights) return;
@@ -2223,12 +2359,12 @@ void Game_Draw(Game* g) {
     // details, flicker/pop when the camera moves. Plain clear is safe.
     // Matches the sky dome horizon band so the void below the ground edge
     // never shows a color seam.
-    ClearBackground((Color){ 195, 215, 232, 255 });
+    ClearBackground(g->skyLight.skyHorizon);
 
-    // Shadows are traced in the lit fragment shader (MC-style): no caster
-    // pass and no depth map. Upload this frame's world/actor AABBs once, then
-    // the sun and lamp rays slab-test them per pixel. F6/quality 0 skips the
-    // rays but keeps sun, ambient and point lighting.
+    // Sun shadows rasterise into the GPU shadow map and sample with PCF/PCSS;
+    // lamps and contact AO trace the BVH built from this frame's world/actor
+    // AABBs. F6/quality 0 skips shadow sampling but keeps sun, ambient and
+    // point lighting.
     bool shadowOn = g->shadow.available && g->shadow.enabled;
     bool lit = g->shadow.available;
     Vector3 camFwd = Vector3Normalize(Vector3Subtract(g->camera.target, g->camera.position));
@@ -2299,6 +2435,14 @@ void Game_Draw(Game* g) {
     }
     EndMode3D();
 
+    // Screen-space sun shafts: resolve the world depth buffer, ray-march the
+    // live sun shadow map at half resolution and additively composite the
+    // radially-blurred shafts before the viewmodel/HUD. No-op when the
+    // setting is off, at night, or if the driver rejected the targets.
+    GodRays_Draw(&g->godRays, &g->shadow, g->camera, &g->skyLight,
+                 g->shadow.quality, g->set.godRays && shadowOn,
+                 0.08f, 400.0f);
+
     // Viewmodel keeps a fixed FOV. Letting it follow the world ADS zoom
     // (down to 48 degrees for the AKR) magnifies the stock into the camera.
     g->viewCam.fovy = 62.0f;
@@ -2323,12 +2467,10 @@ void Game_Draw(Game* g) {
                             g->player.grounded, g->adsBlend);
             EndMode3D();
             BeginMode3D(g->viewCam);
-            // shotAge drives per-shot viewmodel animation (sniper bolt cycle)
-            // Let the post-shot animation run past the fire cooldown: fireCd
-            // keeps decreasing below zero, so the shell, bolt and pump cycles
-            // finish instead of being cut off when the next round is ready.
-            float shotAge = w->fireRate - g->fireCd;
-            if (shotAge < 0.0f || shotAge > 1.2f) shotAge = 999.0f;
+            // shotAge drives per-shot viewmodel animation (shell ejection,
+            // slide/bolt travel, pump and sniper bolt cycle) independently of
+            // the fire cooldown, so it keeps ageing past the next shot.
+            float shotAge = g->shotTimer >= 0.0f ? g->shotTimer : 999.0f;
             float switchT = ClampF(g->switchTimer / 0.35f, 0.0f, 1.0f);
             if (g->set.viewmodel)
                 Weapon_DrawViewmodel(g->curWeapon, voff, g->muzzleTimer, reloadT,
@@ -2411,6 +2553,7 @@ void Game_Unload(Game* g) {
     g->phys = NULL;
     Net_Shutdown(&g->net);
     Shadow_Unload(&g->shadow);
+    GodRays_Unload(&g->godRays);
     FX_UnloadAssets();
     Audio_Unload(&g->audio);
     if (g->viewRTok) { UnloadRenderTexture(g->viewRT); g->viewRTok = false; }

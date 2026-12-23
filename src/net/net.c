@@ -55,6 +55,8 @@ typedef struct __attribute__((packed)) {
     NetEnemySnap  enemies[MAX_ENEMIES];
     uint8_t barrelMask;
     uint32_t pickupMask;
+    uint8_t propCount;
+    NetPropSnap props[MAX_PROPS];
 } PktSnapshot;
 
 typedef struct __attribute__((packed)) {
@@ -96,6 +98,20 @@ typedef struct __attribute__((packed)) {
     PktHdr h;
     uint8_t idx;
 } PktPickup;
+
+typedef struct __attribute__((packed)) {
+    PktHdr h;
+    uint8_t idx;
+    float   dmg;
+    float   hx, hy, hz;
+    float   dx, dy, dz;
+} PktPropHit;
+
+typedef struct __attribute__((packed)) {
+    PktHdr h;
+    uint8_t idx;
+    float   x, y, z;
+} PktPropBlast;
 
 typedef struct __attribute__((packed)) {
     PktHdr h;
@@ -180,6 +196,10 @@ void Net_ResetRound(NetState* n) {
     n->lastAttackerTime = 0.0f;
     n->selfDeaths = 0;
     n->pendingShot = false;
+    n->psnapValid = false;
+    n->psnapDirty = false;
+    n->psnapTime = 0.0f;
+    memset(n->psnap, 0, sizeof(n->psnap));
     n->eventCount = 0;
     n->enemyShotCd = 0.0f;
     for (int i = 0; i < MAX_PICKUPS; i++) n->pickupTaken[i] = 0.0f;
@@ -360,6 +380,30 @@ void Net_NotifyBarrel(NetState* n, int barrelIdx, Vector3 pos) {
     net_send_event(n, &pk, (int)sizeof(pk), 0);
 }
 
+void Net_SendPropHit(NetState* n, int propIdx, float dmg, Vector3 hitPos, Vector3 dir) {
+    if (!n->active || n->mode != NET_CLIENT) return;
+    if (propIdx < 0 || propIdx >= MAX_PROPS || !net_dmg_ok(dmg)) return;
+    if (!isfinite(hitPos.x + hitPos.y + hitPos.z) ||
+        !isfinite(dir.x + dir.y + dir.z)) return;
+    PktPropHit pk;
+    net_fill_hdr(n, &pk.h, P_PROP_HIT);
+    pk.idx = (uint8_t)propIdx;
+    pk.dmg = dmg;
+    pk.hx = hitPos.x; pk.hy = hitPos.y; pk.hz = hitPos.z;
+    pk.dx = dir.x; pk.dy = dir.y; pk.dz = dir.z;
+    net_send_event(n, &pk, (int)sizeof(pk), 0);
+}
+
+void Net_NotifyPropBlast(NetState* n, int propIdx, Vector3 pos) {
+    if (!n->active || n->mode != NET_HOST) return;
+    if (propIdx < 0 || propIdx >= MAX_PROPS) return;
+    PktPropBlast pk;
+    net_fill_hdr(n, &pk.h, P_PROP_BLAST);
+    pk.idx = (uint8_t)propIdx;
+    pk.x = pos.x; pk.y = pos.y; pk.z = pos.z;
+    net_send_event(n, &pk, (int)sizeof(pk), 0);
+}
+
 static void net_feed_kill(NetState* n, int killer, int victim, int kind, bool head) {
     char t[sizeof(n->feed[0].text)];
     if (kind == 1) {
@@ -480,7 +524,8 @@ static void host_send_welcome(NetState* n, const struct sockaddr_in* to, int id,
 static void host_send_snapshot(NetState* n, const NetLocalState* me,
                                const Enemy* enemies, int ec,
                                const Pickup* pickups, int pc,
-                               const Barrel* barrels, int bc) {
+                               const Barrel* barrels, int bc,
+                               const Prop* props, int propc) {
     PktSnapshot pk;
     memset(&pk, 0, sizeof(pk));
     net_fill_hdr(n, &pk.h, P_SNAPSHOT);
@@ -552,13 +597,29 @@ static void host_send_snapshot(NetState* n, const NetLocalState* me,
     for (int i = 0; i < pc && i < 32; i++) if (pickups[i].active) pmask |= (1u << i);
     pk.barrelMask = bmask;
     pk.pickupMask = pmask;
+    if (propc > MAX_PROPS) propc = MAX_PROPS;
+    if (propc < 0) propc = 0;
+    pk.propCount = (uint8_t)propc;
+    for (int i = 0; i < propc; i++) {
+        const Prop* p = &props[i];
+        NetPropSnap* ps = &pk.props[i];
+        ps->x = p->position.x;
+        ps->y = p->position.y;
+        ps->z = p->position.z;
+        ps->qx = (int16_t)(ClampF(p->rotation.x, -1.0f, 1.0f) * 32767.0f);
+        ps->qy = (int16_t)(ClampF(p->rotation.y, -1.0f, 1.0f) * 32767.0f);
+        ps->qz = (int16_t)(ClampF(p->rotation.z, -1.0f, 1.0f) * 32767.0f);
+        ps->qw = (int16_t)(ClampF(p->rotation.w, -1.0f, 1.0f) * 32767.0f);
+        ps->health = p->health;
+        ps->flags = p->alive ? NETPF_ALIVE : 0;
+    }
     n->pendingShot = false;
 
     // Wire format must be contiguous, but the struct has fixed-size arrays
     // (ecount/enemies sit after all four player slots in memory), so
     // serialize explicitly:
     // [hdr][mode][seed][epoch][hash][pcount][players...][ecount][enemies...]
-    // [bmask][pmask]
+    // [bmask][pmask][propCount][props...]
     uint8_t out[sizeof(PktSnapshot)];
     memcpy(out, &pk.h, sizeof(PktHdr));
     int o = (int)sizeof(PktHdr);
@@ -578,6 +639,9 @@ static void host_send_snapshot(NetState* n, const NetLocalState* me,
     out[o++] = pk.barrelMask;
     memcpy(out + o, &pk.pickupMask, sizeof(pk.pickupMask));
     o += (int)sizeof(pk.pickupMask);
+    out[o++] = pk.propCount;
+    memcpy(out + o, pk.props, (size_t)propc * sizeof(NetPropSnap));
+    o += propc * (int)sizeof(NetPropSnap);
     net_send_all(n, 0, out, o);
 }
 
@@ -743,6 +807,7 @@ static void net_handle_packet(NetState* n, const struct sockaddr_in* from, const
             n->worldEpoch = wp.worldEpoch;
             n->worldHash = wp.worldHash;
             n->worldChanged = true;
+            n->psnapValid = false;
         }
         if (!n->connected) {
             n->myId = wp.id;
@@ -807,6 +872,7 @@ static void net_handle_packet(NetState* n, const struct sockaddr_in* from, const
             n->worldEpoch = worldEpoch;
             n->worldHash = worldHash;
             n->worldChanged = true;
+            n->psnapValid = false;
         }
         uint8_t pcount = *q++;
         remain--;
@@ -858,9 +924,11 @@ static void net_handle_packet(NetState* n, const struct sockaddr_in* from, const
         }
         n->esnapTime = n->netTime;
         uint8_t bmask = *q++;
+        remain--;
         uint32_t pmask = 0;
         memcpy(&pmask, q, sizeof(pmask));
         q += sizeof(pmask);
+        remain -= (int)sizeof(pmask);
         for (int i = 0; i < pc && i < 32; i++) {
             bool hostActive = ((pmask >> i) & 1) != 0;
             if (hostActive) {
@@ -876,6 +944,25 @@ static void net_handle_packet(NetState* n, const struct sockaddr_in* from, const
                 barrels[i].alive = hostAlive;
                 barrels[i].health = BARREL_HEALTH;
                 barrels[i].respawnTimer = hostAlive ? 0.0f : BARREL_RESPAWN_TIME;
+            }
+        }
+        // Crate mirror is optional at the tail so an older host (no prop
+        // section) still plays; then game.c keeps its local prop sim.
+        if (remain >= 1) {
+            uint8_t nprops = *q++;
+            remain--;
+            if (nprops <= MAX_PROPS &&
+                remain >= (int)((size_t)nprops * sizeof(NetPropSnap))) {
+                for (int i = 0; i < nprops; i++) {
+                    memcpy(&n->psnap[i], q, sizeof(NetPropSnap));
+                    q += sizeof(NetPropSnap);
+                }
+                if (nprops < MAX_PROPS)
+                    memset(&n->psnap[nprops], 0,
+                           (size_t)(MAX_PROPS - nprops) * sizeof(NetPropSnap));
+                n->psnapValid = true;
+                n->psnapDirty = true;
+                n->psnapTime = n->netTime;
             }
         }
         break;
@@ -953,6 +1040,32 @@ static void net_handle_packet(NetState* n, const struct sockaddr_in* from, const
         if (bh.idx >= MAX_BARRELS) return;
         if (!net_dmg_ok(bh.dmg)) return;
         net_push_event(n, NEV_BARREL_HIT, (Vector3){ 0 }, (Vector3){ 0 }, bh.idx, 0, h.from, bh.dmg);
+        break;
+    }
+    case P_PROP_HIT: {
+        if (n->mode != NET_HOST || len < (int)sizeof(PktPropHit)) return;
+        PktPropHit ph;
+        memcpy(&ph, buf, sizeof(ph));
+        if (ph.idx >= MAX_PROPS) return;
+        if (!net_dmg_ok(ph.dmg)) return;
+        if (!isfinite(ph.hx + ph.hy + ph.hz) ||
+            !isfinite(ph.dx + ph.dy + ph.dz)) return;
+        Vector3 dir = { ph.dx, ph.dy, ph.dz };
+        float dl = Vector3Length(dir);
+        if (!(dl > 1e-4f) || dl > 8.0f) return; // reject degenerate/hostile dirs
+        dir = Vector3Scale(dir, 1.0f / dl);
+        Vector3 hp = { ph.hx, ph.hy, ph.hz };
+        net_push_event(n, NEV_PROP_HIT, hp, dir, ph.idx, h.from, 0, ph.dmg);
+        break;
+    }
+    case P_PROP_BLAST: {
+        if (n->mode != NET_CLIENT || len < (int)sizeof(PktPropBlast)) return;
+        PktPropBlast pb;
+        memcpy(&pb, buf, sizeof(pb));
+        if (pb.idx >= MAX_PROPS) return;
+        if (!isfinite(pb.x + pb.y + pb.z)) return;
+        Vector3 pos = { pb.x, pb.y, pb.z };
+        net_push_event(n, NEV_PROP_BLAST, pos, (Vector3){ 0 }, pb.idx, 0, 0, PROP_BLAST_RADIUS);
         break;
     }
     case P_NOISE: {
@@ -1226,7 +1339,7 @@ int Net_AlivePeers(const NetState* n) {
 
 void Net_Update(NetState* n, float dt, const NetLocalState* me,
                 Enemy* enemies, int ec, Pickup* pickups, int pc,
-                Barrel* barrels, int bc) {
+                Barrel* barrels, int bc, const Prop* props, int propc) {
     if (!n->active) return;
     n->netTime = (float)GetTime();
     n->eventCount = 0;
@@ -1271,7 +1384,8 @@ void Net_Update(NetState* n, float dt, const NetLocalState* me,
     if (n->mode == NET_HOST) {
         if (n->sendTimer >= NET_SNAP_DT) {
             n->sendTimer = 0;
-            host_send_snapshot(n, me, enemies, ec, pickups, pc, barrels, bc);
+            host_send_snapshot(n, me, enemies, ec, pickups, pc, barrels, bc,
+                               props, propc);
         }
     } else {
         if (!n->connected) {

@@ -4,6 +4,128 @@ Newest first. **Every meaningful change or event gets an entry here** — featur
 fixes, bugs found, tests, design decisions, regressions and process changes.
 Documentation rules live in [`AGENTS.md`](AGENTS.md).
 
+## 2026-12-23
+
+### GTA/Minecraft-shader-style soft, deep real-time shadows
+
+- **PCSS sun shadows with contact hardening.** The GPU sun depth map now runs
+  percentage-closer soft shadows at HIGH/ULTRA: a Vogel-disk blocker search
+  estimates blocker distance, then a Vogel penumbra filter sets the filter
+  radius from `blockerDist * 0.045 / worldPerTexel` (clamped 1.05..20/26
+  texels, equivalent to a ~2.6° solar disk). Near contacts stay crisp while
+  distant shadows melt softly; ULTRA uses 12 blocker / 25 filter taps and
+  HIGH uses 8 / 16. LOW is now a cheap 4-tap rotated PCF instead of a single
+  hard texel, so every tier gets soft edges.
+- **Deeper, richer shading.** Shadowed ambient is cooled sky fill
+  (`hemi * vec3(0.74, 0.82, 0.97)`) plus a small warm sun-color bounce from
+  lit masonry; direct sun is left untouched. A deterministic 2-ray hemisphere
+  contact-AO pass against the existing BVH darkens crevices and ground
+  contacts (`amb *= mix(0.48, 1.0, aoVis)`, lamp fill `0.14*aoVis + 0.86*ndl`)
+  without per-pixel noise/sparkle. HIGH reach is 1.30 m, ULTRA 1.85 m; LOW
+  keeps AO off. Slope-corrected per-tap receiver depth replaces the old
+  large slope bias, and the map edge fades over 2% UV.
+- **Performance experiment (failed, then fixed).** A 4-tap contact-AO version
+  dropped 1280×720 ULTRA from 83 to 55 FPS on the Intel UHD test GPU. Cutting
+  it to 2 deterministic taps restored 83 FPS / 12.7 ms with negligible visual
+  difference (A/B mean diff 1.29). Other 720p tiers measured HIGH 96 FPS /
+  9.4 ms, LOW 192 FPS / 5.1 ms, shadows off 174 FPS / 6.1 ms.
+- **Verification:** real-GPU 1280×720 captures (4× MSAA default framebuffer,
+  `DISPLAY=:1`) at 14:00–17:00 show soft contact-hardening edges, deep cool
+  shadows, grounded crates/barriers and long warm sunset shadows; q1/q2/q3/q0
+  captures confirm each tier's look. A 1920×1080 Xephyr run logged
+  `Sun shadow fit: far=55.0m half=86.1m texel=8.4cm depth=336m` and
+  `God rays targets ready: 1920x1080 depth, 960x540 mask`.
+- **UI/logs:** quality names are now `low (4-tap PCF)`,
+  `high (PCSS + contact AO)`, `ultra (PCSS + wide contact AO)`; startup/shadow
+  logs say `GPU sun map + BVH lamp/AO`; the settings help line reads
+  `Soft real-time sun shadows + contact AO + ray-traced lamps. OFF keeps lighting.`
+
+### Real-time volumetric god rays
+
+- **New `src/render/godrays.[ch]`** adds a three-pass screen-space effect that
+  leaves the world render path and 4× MSAA untouched: resolve the default
+  depth buffer with `glBlitFramebuffer`, ray-march the live sun shadow map at
+  half resolution (14/16/18 steps for LOW/HIGH/ULTRA), radially blur the
+  light mask toward the sun, then additively composite at full resolution
+  before the viewmodel/HUD. Shafts are depth-occluded by geometry and use the
+  live sun direction/shadow map, so moving actors and crates shape them.
+- **Fades naturally:** disabled at night/moon time, when the sun is below the
+  horizon, when facing away, and near the screen edge; intensity also follows
+  the palette's `sunGlow` (strongest at golden hour). Missing GL entry points,
+  shader failure or FBO allocation failure logs a warning and falls back to
+  the old direct draw with no state corruption.
+- **Setting:** VIDEO page gained **GOD RAYS** (`godrays` in `nga.cfg`,
+  default on). The 17th Video row uses a tighter 36 px pitch so the footer
+  still fits.
+- **Verification:** real-GPU 17:00 on/off diff mean `(6.25, 5.58, 3.61)` with
+  22.8% of pixels differing by >8 and white-clipped pixels 1.14% on vs 0%
+  off; ~58 FPS with god rays on at 720p ULTRA. 1080p targets verified in
+  Xephyr and inspected.
+
+### Day/night palette, sky and shadow calibration
+
+- Added an 08:00 clear-morning sky key and held the classic noon palette
+  through 15:00 so the default 14:00 look is preserved exactly; the golden
+  hour ramps in from 15:00 to 17:00. The sun arc is calibrated so 14:00
+  normalises to the historical `normalize(-90, 70, 90)` direction.
+- `SkyColorAt` now recolours the historical gradient with a per-channel gain
+  relative to the noon ramp (gain = 1 at noon, pixel-identical), instead of
+  cross-fading 72% toward a separate palette; the clear colour follows
+  `skyLight.skyHorizon`.
+
+### Viewmodel animation, AI and prop networking
+
+- **Viewmodel shot timer:** `shotTimer` is now the single source of truth for
+  post-shot animation (shell ejection, slide/bolt travel, pump and sniper bolt
+  cycle). It starts at 0 on fire, ages independently of `fireCd` and resets to
+  999 on weapon switch/round reset/spawn, so cycles always finish.
+- **AI:** target-distance feature uses a rational curve
+  `255*d/(d+64)` (slope ~4/m near the bot, no 63.75 m saturation: 64 m→128,
+  128 m→170, 256 m→204). Bots now receive live crate AABBs with the static
+  world boxes for collision, cover and LOS (nav grid stays map-baked; local
+  steering/stuck A* routes around them).
+- **Host-authoritative crate sync:** new `P_PROP_HIT` (client→host, validated
+  damage/finite hit/direction) and `P_PROP_BLAST` (host→client) packets, plus
+  an optional prop section in snapshots (`NetPropSnap`: position, quantised
+  rotation, health, alive flag). Clients predict hit feedback and send the
+  hit; once a host prop snapshot arrives they mirror transforms/health, park
+  bodies at the mirrored pose and play death FX/decal/blast locally. Host
+  crate respawn now also avoids living remote players, blast/hazard kills
+  credit the attacking peer, and chain blasts mark crates dead before
+  recursing.
+- **Verification:** two-instance LAN smoke test (`--host 7799 --no-upnp
+  --no-ai` plus `--join 127.0.0.1:7799`) connected as id 2 with matching world
+  hash `365ac7cc080d5da9`; both menus opened/closed with the world still
+  running and no peer timeouts. With temporary debug logs (removed
+  afterwards), a host shot on crate 1 logged `PROPDBG damage idx=1 dmg=34.0
+  client=0 ... hp=80.0` → `hp=46.0` → `hp=12.0` and the client logged
+  `PROPDBG mirror idx=1 alive=1 hp=46.0` then `hp=12.0`, proving `P_PROP_HIT`
+  → host authoritative damage → snapshot mirror.
+
+### Session verification and process notes
+
+- `ninja`, `ninja check` and `ninja check-mj` all pass on the final tree:
+  `test_world` (classic/shadow blockers/fixed hashes/120 seeds),
+  `test_sites`, `test_settings` (defaults/round-trip/sanitising including
+  `sens`, `volume`, `sfxvolume`, `godrays`), `test_daynight`,
+  `test_ai_simd` (AVX-512 VNNI/AVX2/scalar), `test_enemy_nav`, `test_ragdoll`,
+  `test_physworld` and `test_projectiles` (including MuJoCo variants).
+- Real `nga.cfg` menu round-trip: started with `sens 0.00420`, `volume 0.375`,
+  `sfxvolume 0.250`, `vsync 0`, `godrays 0`; opened the VIDEO menu on
+  `DISPLAY=:1`, toggled VSYNC and then GOD RAYS via keyboard, and confirmed
+  the rewritten `nga.cfg` kept exact floats (`sens 0.00420`, `volume 0.375`,
+  `sfxvolume 0.250`) while saving `vsync 1` and `godrays 1`. (An initial
+  XTest pass did not register before the menu opened; re-running with focus
+  waits succeeded. Real `nga.cfg` was restored from HEAD afterwards.)
+- Single-player Esc smoke test logged `menu opened (single-player: world
+  paused)` and `menu closed (single-player: world resumes)`; paused captures
+  `pause_1`/`pause_2` differ by mean 0.052 with zero time-HUD change, while
+  resumed captures `pause_0`/`pause_3` differ by mean 0.842 (3.07% pixels >8).
+- Temporary prop-sync debug logs and helper scripts under `/tmp/opencode` were
+  removed/reverted; Xephyr/XTest focus waits were needed for reliable input on
+  software GL, and `/tmp/opencode` helpers were recreated after the temporary
+  directory was cleared between sessions.
+
 ## 2026-12-20
 
 ### AVX-512 VNNI bot scoring (runtime-dispatched)

@@ -47,8 +47,8 @@ static void TestDefaults(void) {
     CHECK(s.worldSeed == 1u, "default seed %u", s.worldSeed);
     CHECK(s.dayNight && s.timeOfDay == 14 && s.dayLength == 300,
           "default day/night %d %d %d", s.dayNight, s.timeOfDay, s.dayLength);
-    CHECK(s.fpsLimit == 0 && s.msaa && s.lampShadows,
-          "default fps/msaa/lamp shadows");
+    CHECK(s.fpsLimit == 0 && s.msaa && s.lampShadows && s.godRays,
+          "default fps/msaa/lamp shadows/god rays");
     CHECK(s.fogDensity == 1 && s.exposure == 100 && s.contrast == 100 &&
           s.saturation == 100, "default atmosphere/grade");
     CHECK(s.crosshair == 0 && s.showFps && s.viewBob && s.cameraShake &&
@@ -87,6 +87,7 @@ static void TestRoundTrip(void) {
     in.fpsLimit = 144;
     in.msaa = false;
     in.lampShadows = false;
+    in.godRays = false;
     in.fogDensity = 2;
     in.exposure = 118;
     in.contrast = 84;
@@ -144,6 +145,7 @@ static void TestRoundTrip(void) {
     CHECK(out.fpsLimit == in.fpsLimit, "fps limit round-trip");
     CHECK(out.msaa == in.msaa, "msaa round-trip");
     CHECK(out.lampShadows == in.lampShadows, "lamp shadows round-trip");
+    CHECK(out.godRays == in.godRays, "god rays round-trip");
     CHECK(out.fogDensity == in.fogDensity, "fog density round-trip");
     CHECK(out.exposure == in.exposure && out.contrast == in.contrast &&
           out.saturation == in.saturation, "grade round-trip");
@@ -204,6 +206,7 @@ static void TestSanitize(void) {
               "timeofday 99\n"
               "daylength 7\n"
               "fpslimit 59\n"
+              "godrays 0\n"
               "fogdensity 9\n"
               "exposure 10\n"
               "contrast 999\n"
@@ -239,6 +242,7 @@ static void TestSanitize(void) {
     CHECK(s.timeOfDay == 14 && s.dayLength == 300,
           "bad day/night values must reset, got %d/%d", s.timeOfDay, s.dayLength);
     CHECK(s.fpsLimit == 0, "bad fps limit must reset, got %d", s.fpsLimit);
+    CHECK(!s.godRays, "god rays flag");
     CHECK(s.fogDensity == 1, "fog density must clamp, got %d", s.fogDensity);
     CHECK(s.exposure == 80 && s.contrast == 120 && s.saturation == 80,
           "grade must clamp, got %d/%d/%d", s.exposure, s.contrast,

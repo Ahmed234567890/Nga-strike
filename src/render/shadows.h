@@ -3,35 +3,32 @@
 
 #include "common.h"
 
-// Nga-Strike lighting engine v5 -- ray-traced shadows, ported from MC.
+// Nga-Strike real-time shadow engine.
 //
-// MC does not rasterize a shadow map. Its shade pass marches a terrain
-// heightfield and then tests the same ray against a small list of dynamic
-// spheres/AABBs. Visibility is binary, and the sun fires two jittered rays for
-// nearby pixels (one far away) so edges get a cheap penumbra.
+// Sun visibility is rasterised into a 2048^2 GPU depth shadow map each frame.
+// The orthographic light box is fitted to the camera frustum and texel-snapped
+// so the map follows the view. The lit shader samples it with slope-corrected
+// filtering:
+//   * LOW   -- four-tap rotated PCF (cheap anti-aliased edge)
+//   * HIGH  -- PCSS blocker search + 16-tap Vogel penumbra + 2-ray contact AO
+//   * ULTRA -- wider PCSS search/penumbra + 25-tap filter + 2-ray contact AO
+// Contact hardening widens shadows with blocker distance so nearby contacts
+// stay crisp while long shadows soften. Contact AO uses deterministic BVH
+// rays (no per-pixel noise) to darken crevices and ground contacts.
 //
-// Nga-Strike's arena is flat, so the heightfield part collapses to nothing:
-// every static structure is already an AABB. The lit shader therefore traces
-// the sun/lamp ray directly against:
-//
+// Lamps, and fallback sun visibility if the GPU map is unavailable, trace an
+// any-hit ray directly against an SAH BVH packed each frame from:
 //   * up to SHADOW_MAX_BLOCKERS world boxes near the camera (collision boxes
 //     plus classic tree canopies/masts),
 //   * barrels plus pose-fitted actor silhouettes (head, torso, legs for
-//     people; pelvis, chest, head, thighs and shins for ragdolls) whose
-//     AABBs are uploaded every frame,
+//     people; pelvis, chest, head, thighs and shins for ragdolls).
+// The BVH is stored in a floating-point texture; the shader walks it
+// stacklessly (each internal node stores its subtree size, so a missed cluster
+// jumps past it in one step) and slab-tests only reachable leaves.
 //
-// using exactly MC's slab test. No depth map, no cube atlas, no shadow-pass
-// draw calls. The boxes are packed into an SAH BVH every frame; the shader
-// walks it stacklessly (each internal node stores the size of its subtree, so
-// a missed cluster jumps past it in one step) and only slab-tests leaves it
-// can reach. The result is exactly the same any-hit test as the old linear
-// loop with far fewer AABB tests per ray. F6 / quality 0 still keeps the sun,
-// ambient and lamp lighting; it only stops the visibility rays.
-//
-// LOW uses one ray over the nearest 16 blockers, HIGH uses MC's two jittered
-// rays over the nearest 64, ULTRA keeps the two rays but uploads every nearby
-// blocker (up to 208). Lamps always use one ray and are only traced when the
-// receiver is inside the light radius.
+// F6 / quality 0 still keeps the sun, ambient and lamp lighting; it only stops
+// shadow rendering. Shadowed ambient is deepened and cooled while direct sun
+// stays warm, giving dense, readable shadows rather than flat grey cut-outs.
 
 #define SHADOW_MAX_LIGHTS        24
 #define SHADOW_MAX_MAP_LIGHTS    12   // stable slots: barrels, street + accent lamps
@@ -39,15 +36,15 @@
 // A balanced binary BVH over 208 leaves needs at most 415 nodes; round up so
 // the texture height stays a power of two.
 #define SHADOW_MAX_BVH_NODES    512
-// GPU sun shadow map (depth texture). 2048^2 over a ~110 m ortho box gives
-// roughly 5 cm per texel; PCF hides the remaining stair-stepping.
+// GPU sun shadow map (depth texture). 2048^2 over the fitted ~190 m ortho box
+// gives roughly 9 cm per texel; PCF/PCSS hides the remaining stair-stepping.
 #define SHADOW_SUNMAP_SIZE     2048
 
 typedef enum {
-    SHADOW_QUAL_OFF   = 0,
-    SHADOW_QUAL_LOW   = 1,   // 1 sun ray, nearest 16 blockers
-    SHADOW_QUAL_HIGH  = 2,   // MC's 2 jittered rays, nearest 64
-    SHADOW_QUAL_ULTRA = 3,   // MC's 2 rays, all nearby blockers (up to 208)
+    SHADOW_QUAL_OFF   = 0,   // lighting only
+    SHADOW_QUAL_LOW   = 1,   // 4-tap rotated PCF
+    SHADOW_QUAL_HIGH  = 2,   // PCSS (16 taps) + 2-ray contact AO
+    SHADOW_QUAL_ULTRA = 3,   // wider PCSS (25 taps) + 2-ray contact AO
 } ShadowQuality;
 
 typedef struct {
@@ -78,7 +75,7 @@ typedef struct {
     bool  lampShadows;    // trace lamp visibility rays (sun stays governed by enabled)
     float exposure, contrast, saturation; // world grade multipliers
 
-    unsigned int litProg;   // forward lighting + ray-traced visibility
+    unsigned int litProg;   // forward lighting + shadow-map/BVH visibility
     int litLocs[32];
 
     unsigned int blockerTex; // 2 x SHADOW_MAX_BVH_NODES RGBA32F BVH nodes
@@ -128,6 +125,14 @@ typedef struct {
     int   locSunShadowTex;
     int   locSunMatrix;
     int   locSunShadowOn;
+    int   locSunDepthRange;
+    int   locSunOrthoSize;
+    int   locSunRight;
+    int   locSunUp;
+    float sunDepthRange;
+    float sunOrthoSize;
+    Vector3 sunRight;
+    Vector3 sunUp;
 } ShadowMap;
 
 void Shadow_Init(ShadowMap* s);
@@ -159,8 +164,8 @@ void Shadow_SetBlockers(ShadowMap* s, const ShadowBlocker* blockers, int count);
 // from the sun's point of view. The orthographic light box is fitted to the
 // camera frustum (and texel-snapped) so the map follows the view and stays
 // sharp as the player turns. Call once per frame before the lit pass;
-// Shadow_ApplyLit then samples it with PCF instead of walking the BVH for the
-// sun. Lamp rays and the AO ray keep using the BVH.
+// Shadow_ApplyLit then samples it with PCF/PCSS instead of walking the BVH
+// for the sun. Lamp rays and contact AO keep using the BVH.
 void Shadow_RenderSunMap(ShadowMap* s, Camera3D cam,
                          const ShadowBlocker* blockers, int count);
 

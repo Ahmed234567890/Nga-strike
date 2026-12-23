@@ -29,7 +29,7 @@ static void TestNoon(void) {
     DayNightLighting l;
     DayNight_Evaluate(&dn, &l);
     CHECK(!l.moon, "noon should use the sun");
-    CHECK(l.sunDir.y > 0.75f, "noon sun should be high (%.2f)", l.sunDir.y);
+    CHECK(l.sunDir.y > 0.60f, "noon sun should be high (%.2f)", l.sunDir.y);
     CHECK(l.night < 0.01f, "noon should not be night (%.2f)", l.night);
     CHECK(l.starAlpha < 0.01f, "no stars at noon");
     CHECK(l.sunColor.x > l.sunColor.z, "noon sun should be warm");
@@ -80,6 +80,18 @@ static void TestArcAndClock(void) {
     CHECK(b.sunDir.x < 0.0f, "afternoon sun in the west");
     CHECK(noon.sunDir.y > a.sunDir.y && noon.sunDir.y > b.sunDir.y,
           "noon sun is the highest");
+
+    // 14:00 must reproduce the historical fixed key light normalize(-90,70,90)
+    // so the classic shadow direction and depth are preserved.
+    DayNightLighting classic;
+    dn.hours = 14.0f;
+    DayNight_Evaluate(&dn, &classic);
+    Vector3 want = Vector3Normalize((Vector3){ -90.0f, 70.0f, 90.0f });
+    CHECK(fabsf(classic.sunDir.x - want.x) < 0.002f &&
+          fabsf(classic.sunDir.y - want.y) < 0.002f &&
+          fabsf(classic.sunDir.z - want.z) < 0.002f,
+          "14:00 sun matches classic (%.4f %.4f %.4f)",
+          classic.sunDir.x, classic.sunDir.y, classic.sunDir.z);
 
     char clk[16];
     dn.hours = 14.5f;

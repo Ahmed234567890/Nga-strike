@@ -411,11 +411,13 @@
 - [x] Hazard crates that detonate and chain barrels/other crates
 - [x] Day/night cycle with sun arc, moon light, palette-driven sky/fog/ambient,
       stars and night-boosted lamps; settings for cycle, hour and day length
-- [x] Path-sampled contact AO ray in the lit shader (HIGH/ULTRA)
+- [x] Path-sampled contact AO ray in the lit shader (HIGH/ULTRA) — superseded
+      by deterministic 2-ray contact AO in Phase 16
 - [x] GPU-rasterised 2048² sun shadow map with 3x3 PCF; lamp shadows and AO
-      stay ray-traced
+      stay ray-traced — superseded by PCSS + contact AO in Phase 16
 - [x] View-fitted, texel-snapped sun cascade, deep shadow ambient, adaptive
-      1/3x3/5x5 PCF with contact-hardening radius
+      1/3x3/5x5 PCF with contact-hardening radius — superseded by PCSS in
+      Phase 16
 - [x] Two-stage recoil spring, slide viewmodel/legs pose, curled fingers with
       trigger pull
 - [x] Full-length post-shot animation, two-joint finger curl, enemy knee gait,
@@ -423,30 +425,57 @@
 - [x] 8-pellet pump shotgun with its own viewmodel and HUD slot
 - [x] Momentum slide with camera dip and shadow silhouette crouch
 
+## Phase 16: Soft Real-Time Shadows, God Rays & Prop Sync ✅ DONE (2026-12-23)
+- [x] PCSS sun shadows at HIGH/ULTRA (Vogel blocker search 8/12 taps, 20/26
+      texel range; 16/25-tap penumbra with blocker-distance radius and 1.05
+      texel floor) and 4-tap rotated PCF at LOW
+- [x] Deterministic 2-ray contact AO at HIGH (1.30 m) / ULTRA (1.85 m), deep
+      cooled shadow ambient with warm bounce, AO on ambient/lamp fill
+- [x] Tried 4-tap contact AO: dropped 720p ULTRA from 83 to 55 FPS on Intel
+      UHD, reverted to 2 taps (mean visual diff 1.29)
+- [x] Volumetric god rays v3: MSAA depth resolve via `glBlitFramebuffer`,
+      half-res 14/16/18-step ray march of live sun shadow map, radial blur,
+      full-res additive composite before viewmodel/HUD; fades at night/away,
+      graceful fallback, `godrays` setting + VIDEO row
+- [x] Calibrated day/night palette: 08:00 clear morning, noon held through
+      15:00, 14:00 sun equals old `normalize(-90,70,90)`, sky-gain recolour
+- [x] `shotTimer` drives all post-shot viewmodel animation independently of
+      fire cooldown
+- [x] AI rational distance curve (`255*d/(d+64)`) + live crate AABBs for bot
+      collision/cover/LOS
+- [x] Host-authoritative crate networking: `P_PROP_HIT`, `P_PROP_BLAST`,
+      snapshot prop section, client mirror/death FX/park, host respawn guard
+      for remote players, credit for blaster, recursion guard
+- [x] Verified: `ninja`, `ninja check`, `ninja check-mj`; real-GPU 720p shadow
+      tiers (ULTRA 83 FPS/12.7 ms, HIGH 96, LOW 192, OFF 174), 17:00 god-ray
+      on/off diff and 1080p targets; Esc pause/resume smoke; two-instance LAN
+      connect + live menus + no timeouts; host crate hits mirrored to client
+      via `P_PROP_HIT`/snapshot; real `nga.cfg` float round-trip via menu
+
 ## Open Items
-- [ ] **Sun shadow map is a single cascade** — one 2048² ortho map covers
-      ±55 m (±85 m on 256 m maps), so far geometry is coarse or leaves the map
-      and stays lit. Two cascades (near/far) would keep distant shadows sharp
-      without raising the texture size
-- [ ] **Props are not network-synchronised** — crate transforms/health live
-      locally on each peer (cosmetic only, no authority impact). A host-owned
-      prop snapshot or event stream would keep clients visually in sync
+- [ ] **Sun shadow map is a single cascade** — one 2048² ortho map fitted to
+      the view covers up to ~190 m (~9 cm per texel), so far geometry is coarse
+      or leaves the map and stays lit. Two cascades (near/far) would keep
+      distant shadows sharp without raising the texture size
+- [x] **Props are network-synchronised** — fixed 2026-12-23 (Phase 16):
+      host-authoritative hit requests, prop snapshots, blast events and client
+      pose/health mirror
 - [ ] **No dedicated shotgun audio** — slot 4 reuses the AKR report pitched
       down; add a real shotgun blast sample
-- [ ] **Bots do not treat crates as cover** — prop AABBs are excluded from the
-      AI collision/LOS set and the nav raster, so bots can path through them
-      (the player capsule still collides in the MuJoCo build)
-- [ ] **Lighting is path-sampled, not full path tracing** — direct sun with two
-      jittered soft-shadow rays plus one AO bounce. A denoised multi-bounce or
+- [x] **Bots do not treat crates as cover** — fixed 2026-12-23: live crate
+      AABBs join the AI collision/LOS box list (the nav grid stays map-baked;
+      local steering and stuck A* route around crates). Pathfinding still does
+      not pre-plan around dynamic crates
+- [ ] **Lighting is still direct + AO, not full GI** — PCSS sun shadows plus a
+      two-ray deterministic contact-AO term. A denoised multi-bounce or
       temporal GI pass is the next big step
 - [ ] **Day/night is cosmetic in multiplayer** — each peer advances its own
       clock from the same start hour but at different frame times; a host-synced
       hour in snapshots would make shadows identical on every screen
-- [ ] **Real-GPU validation of the visual settings** — brightness/contrast/
-      saturation, fog density presets, lamp-shadow off and the new FPS cap were
-      exercised under Xephyr/llvmpipe only. Measure the frame cost of ULTRA +
-      lamp shadows + dense fog on a GPU, and tune the grade/fog preset ranges
-      against real displays
+- [ ] **Remaining real-display tuning** — shadow tiers and god rays were
+      validated/measured on the Intel UHD at 720p and 1080p, but
+      brightness/contrast/saturation, fog density presets, lamp-shadow off and
+      FPS cap still want tuning against more displays
 - [ ] **Settings reset/presets** — there is no in-menu reset-all or named
       preset yet; deleting `nga.cfg` resets everything. Consider per-page
       restore-to-defaults or a small preset list
@@ -455,10 +484,10 @@
       boxes, so a lamp behind the actor produces a human silhouette instead of
       one 1.9 m column. Verified on Xephyr software GL; visual tuning on a real
       GPU is still recommended
-- [ ] **Performance on real hardware is unmeasured** — Xephyr software GL is
-      far too slow to benchmark the 24-light shader and 72 dynamic cube faces;
-      measure on a GPU and consider lowering dynamic atlas resolution on low
-      quality settings if needed
+- [x] **Performance on real hardware is measured** — 2026-12-23 on Intel UHD,
+      1280×720 4× MSAA: ULTRA 83 FPS, HIGH 96 FPS, LOW 192 FPS, shadows off
+      174 FPS; 17:00 ULTRA + god rays ~58 FPS. Xephyr software GL remains too
+      slow for benchmarks
 - [ ] **Random-city spawns can still be backlit** — the key light is fixed in
       world space, so a spawn that faces the sun gets a flat, low-contrast
       view. Consider per-spawn yaw or a slightly stronger sky fill. Visual

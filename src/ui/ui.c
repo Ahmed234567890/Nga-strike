@@ -372,7 +372,7 @@ static bool UI_DrawCheatPage(Game* g) {
 // persist in nga.cfg and are applied live unless the row says RESTART.
 enum {
     SET_RES, SET_FULL, SET_VSYNC, SET_FPSLIMIT, SET_MSAA, SET_SHADOW,
-    SET_LAMPSHADOW, SET_LIGHTS, SET_FOG, SET_FOGDENSITY, SET_FOV,
+    SET_LAMPSHADOW, SET_GODRAYS, SET_LIGHTS, SET_FOG, SET_FOGDENSITY, SET_FOV,
     SET_EXPOSURE, SET_CONTRAST, SET_SATURATION, SET_CROSSHAIR, SET_FPSCOUNTER,
     SET_VOLUME, SET_SFXVOL, SET_FOOTSTEP, SET_WEAPONSOUND, SET_HITSOUND,
     SET_ENEMYSOUND, SET_EXPLOSIONSOUND, SET_PICKUPSOUND,
@@ -391,7 +391,7 @@ enum {
 
 static const int kSettingsPageItems[SETTINGS_PAGE_COUNT][20] = {
     { SET_RES, SET_FULL, SET_VSYNC, SET_FPSLIMIT, SET_MSAA, SET_SHADOW,
-      SET_LAMPSHADOW, SET_LIGHTS, SET_FOG, SET_FOGDENSITY, SET_FOV,
+      SET_LAMPSHADOW, SET_GODRAYS, SET_LIGHTS, SET_FOG, SET_FOGDENSITY, SET_FOV,
       SET_EXPOSURE, SET_CONTRAST, SET_SATURATION, SET_CROSSHAIR, SET_FPSCOUNTER },
     { SET_VOLUME, SET_SFXVOL, SET_FOOTSTEP, SET_WEAPONSOUND, SET_HITSOUND,
       SET_ENEMYSOUND, SET_EXPLOSIONSOUND, SET_PICKUPSOUND },
@@ -401,7 +401,7 @@ static const int kSettingsPageItems[SETTINGS_PAGE_COUNT][20] = {
     { SET_WORLD, SET_NEWMAP, SET_COPYSEED, SET_BOTCOUNT, SET_AI, SET_INFIGHT,
       SET_DAYNIGHT, SET_TIMEOFDAY, SET_DAYLENGTH, SET_RESUME, SET_QUIT },
 };
-static const int kSettingsPageCounts[SETTINGS_PAGE_COUNT] = { 16, 8, 16, 11 };
+static const int kSettingsPageCounts[SETTINGS_PAGE_COUNT] = { 17, 8, 16, 11 };
 static const char* kSettingsPageNames[SETTINGS_PAGE_COUNT] = {
     "VIDEO", "AUDIO", "GAMEPLAY", "MATCH"
 };
@@ -454,6 +454,7 @@ static const char* SettingsLabel(int id) {
     case SET_MSAA: return "ANTI-ALIASING";
     case SET_SHADOW: return "SHADOWS";
     case SET_LAMPSHADOW: return "LAMP SHADOWS";
+    case SET_GODRAYS: return "GOD RAYS";
     case SET_LIGHTS: return "POINT LIGHTS";
     case SET_FOG: return "DISTANCE FOG";
     case SET_FOGDENSITY: return "FOG DENSITY";
@@ -509,8 +510,9 @@ static const char* SettingsHelp(int id) {
     case SET_VSYNC: return "Sync to the display refresh. OFF allows uncapped FPS.";
     case SET_FPSLIMIT: return "Frame-rate cap. UNCAPPED uses all available CPU/GPU.";
     case SET_MSAA: return "4x multisample anti-aliasing. Applied on the next launch.";
-    case SET_SHADOW: return "Ray-traced shadow quality. OFF keeps sun/lamp lighting.";
+    case SET_SHADOW: return "Soft real-time sun shadows + contact AO + ray-traced lamps. OFF keeps lighting.";
     case SET_LAMPSHADOW: return "Trace lamp visibility rays. OFF keeps the light, drops its shadows.";
+    case SET_GODRAYS: return "Volumetric sun shafts through the shadow map. Fades at night.";
     case SET_LIGHTS: return "Every street lamp, barrel fire and muzzle flash.";
     case SET_FOG: return "Distance/haze blend in the lit world shader.";
     case SET_FOGDENSITY: return "Falloff distance around the map-size default.";
@@ -579,6 +581,10 @@ static void SettingsValue(const Game* g, int id, bool hostOnly, char* out, size_
                                   ? kShadowNames[g->set.shadowQuality] : "N/A");
         break;
     case SET_LAMPSHADOW: snprintf(out, n, "%s", g->set.lampShadows ? "ON" : "OFF"); break;
+    case SET_GODRAYS:
+        snprintf(out, n, "%s", !g->set.godRays ? "OFF"
+                                  : (g->godRays.available ? "ON" : "N/A"));
+        break;
     case SET_LIGHTS: snprintf(out, n, "%s", g->set.pointLights ? "ON" : "OFF"); break;
     case SET_FOG: snprintf(out, n, "%s", g->set.fog ? "ON" : "OFF"); break;
     case SET_FOGDENSITY:
@@ -712,7 +718,9 @@ void UI_DrawPauseMenu(bool* paused, bool* shouldQuit, Game* g) {
     int* msel = &sel[page];
     if (*msel >= n) *msel = 0;
 
-    const int rowH = 40;
+    // The Video tab gained a 17th row (god rays), so its 9-row columns need a
+    // slightly tighter pitch to leave the help/legend footer clear.
+    const int rowH = (perCol > 8) ? 36 : 40;
     float colW = (panelW - 56.0f - 24.0f) / 2.0f;
     float rightX = leftX + colW + 24.0f;
     float rowsY = panel.y + 152.0f;
@@ -830,6 +838,11 @@ void UI_DrawPauseMenu(bool* paused, bool* shouldQuit, Game* g) {
         case SET_LAMPSHADOW:
             g->set.lampShadows = !g->set.lampShadows;
             Game_ApplyRenderSettings(g);
+            changed = true;
+            break;
+        case SET_GODRAYS:
+            g->set.godRays = !g->set.godRays;
+            TraceLog(LOG_INFO, "God rays: %s", g->set.godRays ? "on" : "off");
             changed = true;
             break;
         case SET_LIGHTS:

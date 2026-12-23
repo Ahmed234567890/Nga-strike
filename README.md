@@ -11,14 +11,14 @@ Play solo against AI enemies, or jump into a LAN match with up to 4 players — 
 - **Verified, shareable layouts** — every random city has a numeric seed and a 64-bit layout hash. Copy the seed from the menu or launch with `--world` / `--seed`; hosts send the hash so clients can verify they rebuilt the same city.
 - **Enemy AI with personality** — patrol / chase / strafe / cover / flee behavior, three combat roles (assault, marksman, rusher), elite variants, melee charges with a visible wind-up, and helmets you can shoot off. Each role carries a distinct rifle, SMG or marksman sniper with its own range, cadence, sound and visible magazine reload. Bots steer and wall-follow around cover, and request a coarse A* path when local steering gets stuck.
 - **Proper hit zones** — head, torso, leg, and helmet hitboxes with damage numbers, hitmarkers, and headshot streak bonuses.
-- **Explosive barrels and hazard crates** — shoot barrels to clear a room. The blast is a layered GTA-style effect: a CC0 fire/smoke flipbook, additive rolling fire and glow, buoyant smoke, a ground dust collar and shockwave ring, tumbling metal debris, ember streaks, a strong flickering blast light, a brief screen flash and a flat soot scorch. They hurt you too. Red hazard crates detonate when destroyed and can chain barrels and each other.
+- **Explosive barrels and hazard crates** — shoot barrels to clear a room. The blast is a layered GTA-style effect: a CC0 fire/smoke flipbook, additive rolling fire and glow, buoyant smoke, a ground dust collar and shockwave ring, tumbling metal debris, ember streaks, a strong flickering blast light, a brief screen flash and a flat soot scorch. They hurt you too. Red hazard crates detonate when destroyed and can chain barrels and each other. In LAN sessions crate transforms, health and respawns are host-authoritative and mirrored to clients; shots send validated hit requests to the host.
 - **Pickups** — health and ammo crates that respawn on a timer. Random cities scatter them through sites and around the road network, and generation checks that every one is reachable.
 - **Movement** — sprint, jump, a momentum slide (Ctrl while moving, with a canted viewmodel pose and dropped-legs animation), aim-down-sights with per-weapon world FOV and sensitivity, and a spawn shield after respawning. The first-person gun keeps its own fixed FOV, so the ADS world zoom does not balloon the model.
-- **Rendering** — a forward lit lighting engine (off / low / high / ultra) with **GPU-rasterised sun shadows plus per-pixel ray-traced lamp shadows**: every frame the nearby blocker AABBs are drawn into a 2048² sun depth map fitted to the camera frustum (1/3×3/5×5 PCF by quality, contact-hardening penumbra), while every barrel lamp, street lamp and accent flood traces one ray against the same blockers. There are no cube atlases. Collision boxes, Classic tree canopies, barrels, enemies, remote players, ragdolls, crates and the local player body are uploaded each frame; people use split head/torso/legs boxes and ragdolls use pelvis/chest/head/thigh/shin boxes so actor shadows read as silhouettes rather than one solid rectangle. The barrel that owns a lamp is skipped so its own lid cannot swallow the pool. The engine also has GGX specular, hemisphere ambient, a path-sampled contact-AO ray, height/distance fog and filmic tone mapping. Also particles, tracers, bullet decals, layered barrel explosions and fully modelled first-person viewmodels with articulated hands, slide/bolt/reload/switch animation. The sky sun and its glow track the traced sun, so the visible sun always matches the shadows. Bots outside the view frustum are culled and distant bots use a cheaper model.
-- **Living sky** — a full day/night cycle with an east-west sun arc, a moonlit night (the light direction flips to the moon so shadows stay soft), palette-driven sky, horizon band, clouds, fog and ambient, a fading star field, and street/barrel lamps that brighten after dusk. Toggle it, set the start hour and choose a 2/5/10/20-minute day in the MATCH settings page.
+- **Rendering** — a forward lit lighting engine (off / low / high / ultra) with **real-time GPU sun shadows and per-pixel ray-traced lamp shadows**: every frame nearby blocker AABBs are rasterised into a 2048² sun depth map fitted to the camera frustum. LOW uses 4-tap rotated PCF; HIGH/ULTRA use percentage-closer soft shadows (Vogel-disk blocker search + contact-hardening penumbra) plus deterministic 2-ray contact AO, keeping contacts crisp while long shadows soften with blocker distance. Shadowed ambient is deepened and cooled with a small warm bounce, and AO darkens ambient/lamp fill while direct sun stays warm. Every barrel lamp, street lamp and accent flood traces one ray against the same blockers. Screen-space volumetric god rays ray-march the live sun shadow map at half resolution, radially blur toward the sun and additively composite before the viewmodel/HUD, fading at night. There are no cube atlases. Collision boxes, Classic tree canopies, barrels, enemies, remote players, ragdolls, crates and the local player body are uploaded each frame; people use split head/torso/legs boxes and ragdolls use pelvis/chest/head/thigh/shin boxes so actor shadows read as silhouettes rather than one solid rectangle. The barrel that owns a lamp is skipped so its own lid cannot swallow the pool. The engine also has GGX specular, hemisphere ambient, height/distance fog and filmic tone mapping. Also particles, tracers, bullet decals, layered barrel explosions and fully modelled first-person viewmodels with articulated hands, slide/bolt/reload/switch animation. The sky sun and its glow track the live sun, so the visible sun always matches the shadows. Bots outside the view frustum are culled and distant bots use a cheaper model.
+- **Living sky** — a full day/night cycle with an east-west sun arc calibrated so 14:00 matches the original key light, a moonlit night (the light direction flips to the moon so shadows stay soft), palette-driven sky, horizon band, clouds, fog and ambient, a fading star field, and street/barrel lamps that brighten after dusk. The noon palette holds through 15:00 before golden hour ramps in. Toggle it, set the start hour and choose a 2/5/10/20-minute day in the MATCH settings page.
 - **Runtime CPU dispatch** — bot target scoring uses AVX-512 VNNI when the CPU supports it, AVX2 otherwise, and a scalar reference always remains. Feature detection is runtime CPUID-based; the binary still runs on baseline x86-64.
 - **HUD** — a top-left match strip (kills, score, timer and the live map name), a bottom-left vitals panel with a 16-segment health bar, wound state and spawn-shield countdown, and a bottom-right weapon block with ammo-state slot tabs, a large magazine/reserve readout, magazine bar and staged reload progress. Hitmarkers, headshot banners and directional damage indicators sit on top.
-- **Deep settings** — a tabbed VIDEO/AUDIO/GAMEPLAY/MATCH menu with frame cap, MSAA, lamp shadows, fog density, brightness/contrast/saturation, crosshair styles, SFX gain and per-category mutes, hold-or-toggle ADS/sprint, ADS sensitivity, view bob/sway/shake/viewmodel gates, HUD/feedback switches, day/night cycle controls and a 2–6 bot count. Everything applies live except MSAA, which needs a restart; all defaults keep the original look and feel.
+- **Deep settings** — a tabbed VIDEO/AUDIO/GAMEPLAY/MATCH menu with frame cap, MSAA, lamp shadows, god rays, fog density, brightness/contrast/saturation, crosshair styles, SFX gain and per-category mutes, hold-or-toggle ADS/sprint, ADS sensitivity, view bob/sway/shake/viewmodel gates, HUD/feedback switches, day/night cycle controls and a 2–6 bot count. Everything applies live except MSAA, which needs a restart; all defaults keep the original look and feel.
 
 ## Maps
 
@@ -129,7 +129,7 @@ full dynamic navigation mesh — see [`TODO.md`](TODO.md).
 
 Up to **4 players** over a single UDP port (default **7777**), using a host-authoritative star topology — no dedicated server needed. It works on your LAN out of the box; for the internet the host opens its port automatically via UPnP (see below).
 
-- The **host** runs the world simulation (enemies, barrels, pickups) and relays events; clients send their player state at 30 Hz and render everyone and everything else from host snapshots (20 Hz). The host also owns the current map mode, seed and world epoch; it sends a layout hash so clients rebuild the same deterministic city, verify it and follow live remaps.
+- The **host** runs the world simulation (enemies, barrels, pickups and destructible crates) and relays events; clients send their player state at 30 Hz and render everyone and everything else from host snapshots (20 Hz). Crate hits are sent to the host for authoritative damage and the host snapshot mirrors crate transforms, health and respawn state back to clients. The host also owns the current map mode, seed and world epoch; it sends a layout hash so clients rebuild the same deterministic city, verify it and follow live remaps.
 - **Co-op and PvP in one mode** — everyone fights the same AI enemies, and players can damage each other. Watch your fire.
 - **Optional bot infighting** — turn on **BOTS FIGHT EACH OTHER** and bots treat other bots as valid targets and damage them too. They still pick the nearest visible target, so a close player can remain the focus. Host-controlled in multiplayer.
 - **Live settings menu** — `Esc` opens the tabbed VIDEO/AUDIO/GAMEPLAY/MATCH board during a match without pausing. The header shows FPS/frame time and the live map name, box count or seed. The host keeps simulating, clients keep sending state, and snapshots keep flowing; your character stands idle (and can still be shot) while it is open. Local video/audio/HUD changes apply immediately on both sides. On a client, **WORLD (NEXT MAP)**, **AI BOT COUNT**, **AI ENEMIES** and **BOTS FIGHT EACH OTHER** are host-controlled and shown as `HOST`; **NEW MAP** shows `HOST ONLY`.
@@ -196,7 +196,7 @@ Running with no flags starts single-player, exactly as before.
 | `Shift` | Sprint |
 | `Space` | Jump |
 | `R` | Reload |
-| `1` `2` `3` / Mouse wheel | Switch weapon |
+| `1`-`4` / Mouse wheel | Switch weapon |
 | `Esc` | Settings menu (single-player pauses the world; multiplayer keeps it running) |
 | `Tab` / `1`-`4` | Switch settings pages (VIDEO / AUDIO / GAMEPLAY / MATCH) |
 | `↑` `↓` / `W` `S` | Select a settings row |
@@ -238,24 +238,26 @@ ninja check-mj           # MuJoCo ragdoll/physics/projectile tests
 ```
 
 `ninja check` builds `tests/test_world`, `tests/test_sites`,
-`tests/test_settings`, `tests/test_enemy_nav`, `tests/test_ragdoll`,
-`tests/test_physworld` and `tests/test_projectiles`, then runs them through
-`tests/run_tests.sh`. The suite covers deterministic cities and fixed layout
-hashes, site coverage, settings parsing/sanitising, bot stuck/A* fallback,
-ragdoll lifetime, character physics and the projectile damage pipeline.
-`check-mj` repeats the physics-aware tests against the real MuJoCo library.
-Delete `tests/.check.ok` / `tests/.check_mj.ok` (or run `ninja -t clean`) to
-force a rerun.
+`tests/test_settings`, `tests/test_daynight`, `tests/test_ai_simd`,
+`tests/test_enemy_nav`, `tests/test_ragdoll`, `tests/test_physworld` and
+`tests/test_projectiles`, then runs them through `tests/run_tests.sh`. The
+suite covers deterministic cities and fixed layout hashes, site coverage,
+settings parsing/sanitising, day/night palettes and sun/moon arc, runtime
+SIMD/scalar bot scoring, bot stuck/A* fallback, ragdoll lifetime, character
+physics and the projectile damage pipeline. `check-mj` repeats the
+physics-aware tests against the real MuJoCo library. Delete `tests/.check.ok` /
+`tests/.check_mj.ok` (or run `ninja -t clean`) to force a rerun.
 
 Or without ninja:
 
 ```sh
 cc -Wall -Wextra -g -O2 -std=c99 -Isrc \
    src/main.c src/game/game.c src/player/player.c src/player/weapon.c \
-   src/ai/enemy.c src/world/pickup.c src/core/audio.c src/world/world.c \
-   src/ui/ui.c src/render/fx.c src/render/damage_fx.c src/render/shadows.c \
-   src/core/settings.c src/net/net.c src/net/upnp.c src/physics/ragdoll.c \
-   src/physics/physworld.c \
+   src/ai/enemy.c src/core/cpu.c src/ai/ai_simd.c src/world/pickup.c \
+   src/core/audio.c src/world/world.c src/ui/ui.c src/world/daynight.c \
+   src/render/fx.c src/render/damage_fx.c src/render/shadows.c \
+   src/render/godrays.c src/core/settings.c src/net/net.c src/net/upnp.c \
+   src/physics/ragdoll.c src/physics/physworld.c \
    -o nga_strike -lraylib -lm -lminiupnpc
 ```
 
@@ -334,44 +336,51 @@ build self-contained.
 
 ### Lighting and shadows
 
-- The lighting engine is a forward lit shader with a fixed south-west sun and
-  up to 24 point lights. Shadows are **traced per pixel**, not rasterized:
-  there is no sun depth map, no cube atlas and no caster draw pass. The shader
-  slab-tests the visibility ray against the same AABBs the world uses for
-  collision, using MC's `shadowAll` test.
-- The sun traces one ray at **LOW**, MC's two jittered rays within 46 m at
-  **HIGH/ULTRA**, and one jittered ray farther out. The tiny tangent jitter
-  softens silhouette edges the way MC's shade pass does; the diffuse term uses
-  `pow(ndl, 0.78)` for a softer terminator. **ULTRA** keeps all nearby blockers
-  (up to 208), **HIGH** the nearest 64 and **LOW** the nearest 16.
-- The rays are accelerated by a per-frame SAH BVH packed into a 2×512 RGBA32F
-  texture. The shader walks it stacklessly and both jittered sun rays share one
-  traversal, so each ray only slab-tests the clusters and leaves it can reach.
-  Buildings and window grids are frustum-culled and the flat ground is drawn
-  after them. This is a pure speed change: A/B captures match the previous v5
-  renderer except for 1 px MSAA edges. On Xephyr's software GL (no GPU) the
-  1280×720 ULTRA spawn view went from ~1 FPS to ~3–6 FPS depending on thread
-  count and host load; real-GPU timing is still unmeasured.
-- Every map light casts shadows: barrel lamps (warm orange), street lamps
-  (cool white) and accent floods (cyan/violet). Each lamp traces one ray, and
-  only for receivers inside its radius. The barrel that owns a lamp is
-  uploaded as a sun-only blocker, so the lamp never shadows its own pool.
+- The lighting engine is a forward lit shader driven by the day/night sun (or
+  moon) with up to 24 point lights. The sun casts shadows through a **2048²
+  GPU depth shadow map** fitted and texel-snapped to the camera frustum and
+  re-rasterised every frame from nearby blockers; there are no cube atlases.
+- **Sun filtering by quality:** **LOW** uses 4-tap rotated PCF; **HIGH/ULTRA**
+  run percentage-closer soft shadows (PCSS): a Vogel-disk blocker search finds
+  average blocker depth, then a Vogel penumbra filter widens with blocker
+  distance (`blockerDist * 0.045 / worldPerTexel`, clamped 1.05..20/26 texels),
+  so contacts stay crisp while long shadows melt softly. HIGH uses 8 blocker
+  and 16 filter taps; ULTRA uses 12 and 25. Receiver depth is slope-corrected
+  per tap and the map edge fades over 2% UV.
+- **Contact AO** adds a deterministic 2-ray hemisphere test against the same
+  BVH at HIGH (1.30 m reach) and ULTRA (1.85 m), darkening ambient and lamp
+  fill (`amb *= mix(0.48, 1.0, aoVis)`, lamp fill `0.14*aoVis + 0.86*ndl`)
+  without touching direct sun. Shadowed ambient is cooled sky fill plus a
+  small warm bounce from sunlit surfaces, so shadows read deep and coloured
+  rather than flat grey. The diffuse term uses `pow(ndl, 0.78)`.
+- **Lamps** (barrel lamps warm orange, street lamps cool white, accent floods
+  cyan/violet) still trace one ray per pixel against a per-frame SAH BVH packed
+  into a 2×512 RGBA32F texture, only for receivers inside their radius. The
+  barrel that owns a lamp is uploaded as sun-only, so it never shadows its own
+  pool.
+- **Volumetric god rays** (`src/render/godrays.[ch]`) resolve the MSAA default
+  depth via `glBlitFramebuffer`, ray-march the live sun shadow map at half
+  resolution (14/16/18 steps for LOW/HIGH/ULTRA), radially blur the light mask
+  toward the sun and additively composite at full resolution before the
+  viewmodel/HUD. They fade at night, below-horizon sun, facing away and near
+  the screen edge; missing GL support or target allocation failure falls back
+  cleanly to direct rendering.
 - Blockers are refreshed every frame: nearby collision boxes, Classic tree
   trunks/canopies and the antenna beacon, plus barrels, enemies, remote
-  players, ragdolls and the local player body. People upload 4 pose-fitted
-  boxes (two legs, torso, head; facing/cover/walk aware), and ragdolls upload 7
-  boxes (pelvis, chest, head, thighs, shins) from their simulated poses. Moving
-  actors therefore cast both sun shadows and lamp-pool silhouettes instead of a
-  single full-body rectangle.
+  players, ragdolls, crates and the local player body. People upload 4
+  pose-fitted boxes (two legs, torso, head; facing/cover/walk aware), and
+  ragdolls upload 7 boxes (pelvis, chest, head, thighs, shins) from their
+  simulated poses. Moving actors therefore cast split silhouettes for both sun
+  and lamp shadows instead of one solid rectangle.
 - Lighting also includes GGX specular highlights, hemisphere sky/ground
-  ambient, a cheap contact-AO term, height/distance fog and filmic tone
-  mapping with a warm key/cool fill balance. The blocky art style is
-  unchanged: geometry is still flat-coloured boxes.
-- `F6` (and the **Shadows: off** setting) removes the visibility rays only.
-  Sun, ambient and lamp lighting stay on, so turning shadows off does not
-  flatten the world to unlit vertex colours.
-- The sky dome, sun disc and glow are placed along the same `sunDir` used by
-  the visibility rays, so the visible sun always matches the shadows.
+  ambient, height/distance fog and filmic tone mapping with a warm key/cool
+  fill balance. The blocky art style is unchanged: geometry is still
+  flat-coloured boxes.
+- `F6` (and the **Shadows: off** setting) removes sun shadow sampling, contact
+  AO and god rays; sun, ambient and lamp lighting stay on, so turning shadows
+  off does not flatten the world to unlit vertex colours.
+- The sky dome, sun disc and glow are placed along the same light direction
+  and palette used by the shadows, so the visible sun always matches them.
 
 ### Cheats
 
@@ -396,7 +405,7 @@ starts.
 
 Settings are stored in `nga.cfg` next to the game and saved whenever a persisted choice changes in the pause menu (`Esc`). The menu has five tabs:
 
-- **VIDEO** — resolution, fullscreen, VSYNC, FPS limit, 4× MSAA, shadow quality, lamp shadows, point lights, distance fog, fog density, FOV, brightness/contrast/saturation, crosshair style and the FPS counter.
+- **VIDEO** — resolution, fullscreen, VSYNC, FPS limit, 4× MSAA, shadow quality, lamp shadows, god rays, point lights, distance fog, fog density, FOV, brightness/contrast/saturation, crosshair style and the FPS counter.
 - **AUDIO** — master volume, separate SFX gain, and independent footstep, weapon, hit, enemy, explosion and pickup switches.
 - **GAMEPLAY** — sensitivity, ADS sensitivity, invert Y, hold/toggle ADS, hold/toggle sprint, weapon bob, weapon sway, camera shake, viewmodel, hit markers, damage numbers, damage indicators, headshot banner, edge vignette, blast flash and kill feed.
 - **MATCH** — staged world selection, `NEW MAP`, `COPY MAP SEED`, AI bot count, AI on/off, bot infighting, resume and quit.
@@ -411,8 +420,9 @@ Settings are stored in `nga.cfg` next to the game and saved whenever a persisted
 | VSYNC | on / off (uncapped when off) |
 | FPS limit | UNCAPPED / 30 / 60 / 120 / 144 / 240 |
 | Anti-aliasing | 4× MSAA on/off; applied on the next launch |
-| Shadows | off / low (1 ray, 16 blockers) / high (2 rays, 64) / ultra (2 rays, 208) |
-| Lamp shadows | on / off — off keeps the lamps lit but drops their visibility rays (sun rays are controlled by **Shadows**) |
+| Shadows | off / low (4-tap PCF) / high (PCSS + contact AO) / ultra (PCSS + wide contact AO) |
+| Lamp shadows | on / off — off keeps the lamps lit but drops their BVH visibility rays (sun shadows and AO are controlled by **Shadows**) |
+| God rays | on / off — volumetric sun shafts from the live shadow map; fades at night, falls back cleanly if unsupported |
 | Point Lights | on / off |
 | Distance Fog | on / off |
 | Fog density | LIGHT / NORMAL / DENSE; scales the map-size falloff around the historical normal value |
@@ -438,10 +448,13 @@ Settings are stored in `nga.cfg` next to the game and saved whenever a persisted
 | AI bot count | 2–6; extra slots are parked and do not respawn until the cap is raised again, while the current squad keeps fighting through cap changes; solo/host only |
 | AI Enemies | on / off — off despawns every bot and stops spawning; on brings them back gradually |
 | Bots Fight Each Other | on / off — when on, bots also target and damage each other (nearest visible target still wins); host-controlled in multiplayer |
+| Day/Night cycle | on / off — off freezes the clock at TIME OF DAY |
+| Time of Day | 0–23; start hour when the cycle is on, fixed hour when off |
+| Day Length | 2 / 5 / 10 / 20 real minutes for a full day/night cycle |
 
-All new options default to the pre-menu behavior: fixed 4× MSAA, ULTRA shadows with lamp rays, normal fog, 100% grade, cross crosshair, FPS counter, bob/sway/shake/viewmodel on, every feedback/sound category on, hold ADS/sprint, 100% ADS sensitivity and 6 bots.
+All new options default to the pre-menu behavior: fixed 4× MSAA, ULTRA shadows with lamp rays and god rays on, normal fog, 100% grade, cross crosshair, FPS counter, bob/sway/shake/viewmodel on, every feedback/sound category on, hold ADS/sprint, 100% ADS sensitivity, day/night cycle on at 14:00 with a 5-minute day, and 6 bots.
 
-`world` in `nga.cfg` uses `0` for CLASSIC, `1` for RANDOM 100 and `2` for RANDOM 256. `worldseed` is the seed used by the current random map; editing either file by hand is optional. Changing **WORLD (NEXT MAP)** alone does not write the file — only **NEW MAP** saves the new active mode/seed, so quitting with a pending selection restores the previous map. The other keys use the lower-case setting names (`fpslimit`, `msaa`, `lampshadows`, `fogdensity`, `exposure`, `contrast`, `saturation`, `crosshair`, `showfps`, `viewbob`, `camerashake`, `weaponsway`, `viewmodel`, `hitmarkers`, `damagenumbers`, `damageindicators`, `headshotbanner`, `lowhpvignette`, `screenflash`, `vignette`, `killfeed`, `sfxvolume`, `footstepsounds`, `weaponsounds`, `hitsounds`, `enemysounds`, `explosionsounds`, `pickupsounds`, `inverty`, `adsmode`, `adssens`, `sprintmode`, `botcount`); missing keys load their defaults and out-of-range values are sanitised. Delete the file to reset every setting. Use the menu so validation and client sync run normally.
+`world` in `nga.cfg` uses `0` for CLASSIC, `1` for RANDOM 100 and `2` for RANDOM 256. `worldseed` is the seed used by the current random map; editing either file by hand is optional. Changing **WORLD (NEXT MAP)** alone does not write the file — only **NEW MAP** saves the new active mode/seed, so quitting with a pending selection restores the previous map. The other keys use the lower-case setting names (`sens`, `volume`, `godrays`, `daynight`, `timeofday`, `daylength`, `fpslimit`, `msaa`, `lampshadows`, `fogdensity`, `exposure`, `contrast`, `saturation`, `crosshair`, `showfps`, `viewbob`, `camerashake`, `weaponsway`, `viewmodel`, `hitmarkers`, `damagenumbers`, `damageindicators`, `headshotbanner`, `lowhpvignette`, `screenflash`, `vignette`, `killfeed`, `sfxvolume`, `footstepsounds`, `weaponsounds`, `hitsounds`, `enemysounds`, `explosionsounds`, `pickupsounds`, `inverty`, `adsmode`, `adssens`, `sprintmode`, `botcount`); missing keys load their defaults and out-of-range values are sanitised. Delete the file to reset every setting. Use the menu so validation and client sync run normally.
 
 ## Project Layout
 
@@ -458,7 +471,7 @@ repository root.
 | `src/player/` | Player movement/collision/respawn and weapon handling |
 | `src/net/` | LAN multiplayer (UDP, host-authoritative) and UPnP port mapping |
 | `src/physics/` | MuJoCo character model and cosmetic ragdolls (stubs in the default build) |
-| `src/render/` | Ray-traced shadow/lit shaders, particles, explosion FX, damage numbers/indicators |
+| `src/render/` | GPU shadow-map/PCSS/BVH lit shaders, volumetric god rays, particles, explosion FX, damage numbers/indicators |
 | `src/ui/` | HUD, pause/settings menu, multiplayer overlay |
 | `src/core/` | Persistent settings (`nga.cfg`) and sound loading/playback |
 | `assets/audio/` | Sound files, including the bundled CC0 explosion |

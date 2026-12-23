@@ -30,6 +30,7 @@ void Settings_Default(Settings* s) {
     s->fpsLimit = 0;        // uncapped
     s->msaa = true;         // match the historical FLAG_MSAA_4X_HINT build
     s->lampShadows = true;
+    s->godRays = true;
     s->fogDensity = 1;
     s->exposure = 100;
     s->contrast = 100;
@@ -95,6 +96,7 @@ void Settings_Load(Settings* s, const char* path) {
         else if (!strcmp(key, "fpslimit")) s->fpsLimit = iv;
         else if (!strcmp(key, "msaa")) s->msaa = (iv != 0);
         else if (!strcmp(key, "lampshadows")) s->lampShadows = (iv != 0);
+        else if (!strcmp(key, "godrays")) s->godRays = (iv != 0);
         else if (!strcmp(key, "fogdensity")) s->fogDensity = iv;
         else if (!strcmp(key, "exposure")) s->exposure = iv;
         else if (!strcmp(key, "contrast")) s->contrast = iv;
@@ -183,6 +185,7 @@ void Settings_Save(const Settings* s, const char* path) {
     fprintf(f, "fpslimit %d\n", s->fpsLimit);
     fprintf(f, "msaa %d\n", s->msaa ? 1 : 0);
     fprintf(f, "lampshadows %d\n", s->lampShadows ? 1 : 0);
+    fprintf(f, "godrays %d\n", s->godRays ? 1 : 0);
     fprintf(f, "fogdensity %d\n", s->fogDensity);
     fprintf(f, "exposure %d\n", s->exposure);
     fprintf(f, "contrast %d\n", s->contrast);

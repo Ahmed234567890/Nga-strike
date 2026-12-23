@@ -6,6 +6,7 @@
 #include "world/world.h"
 #include "world/daynight.h"
 #include "render/shadows.h"
+#include "render/godrays.h"
 #include "core/settings.h"
 #include "net/net.h"
 #include "physics/ragdoll.h"
@@ -32,6 +33,7 @@ typedef struct {
     int decalCursor;
     Audio audio;
     ShadowMap shadow;
+    GodRays godRays;
     Camera3D camera;
     Camera3D viewCam;
     RenderTexture2D viewRT;
@@ -51,6 +53,7 @@ typedef struct {
     float sprintBlend;   // 0..1 sprint carry blend (fov kick, viewmodel pose)
     float recoilBack;
     float fireCd;
+    float shotTimer;     // seconds since the last shot (large when idle)
     float muzzleTimer;
     bool reloading;
     float reloadTimer;
